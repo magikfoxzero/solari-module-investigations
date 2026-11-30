@@ -49,8 +49,8 @@ class ConnectionRemoved implements ShouldBroadcast
             'connection_id' => $this->connectionId,
             'investigation_id' => $this->investigationId,
             'user' => [
-                'record_id' => $this->user->record_id,
-                'username' => $this->user->username,
+                'record_id' => $this->user->getRecordId(),
+                'username' => $this->user->getUsername(),
             ],
             'timestamp' => now()->toISOString(),
         ];

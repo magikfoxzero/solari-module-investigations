@@ -58,8 +58,8 @@ class DrawingUpdated implements ShouldBroadcast
                 'z_index' => $this->drawing->z_index,
             ],
             'user' => [
-                'record_id' => $this->user->record_id,
-                'username' => $this->user->username,
+                'record_id' => $this->user->getRecordId(),
+                'username' => $this->user->getUsername(),
             ],
             'timestamp' => now()->toISOString(),
         ];

@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { AlertCircle, RefreshCw } from 'lucide-react';
 import type { LinkableEntityType } from '@/modules/investigations/types';
+import { parseApiDate } from '@/utils/datetimeLocal';
 
 // Sanitize text to prevent XSS - strips HTML tags and limits length
 function sanitizeText(text: string | null | undefined, maxLength = 500): string {
@@ -209,7 +210,9 @@ function extractPreviewFields(entityType: LinkableEntityType, data: Record<strin
 function formatDate(value: unknown): string {
   if (!value) return '';
   try {
-    return new Date(String(value)).toLocaleDateString();
+    // due/start/end dates are calendar dates ("YYYY-MM-DD"): parseApiDate() reads them as that
+    // local day (new Date() gave midnight UTC, the day before west of UTC); created_at is an instant
+    return (parseApiDate(String(value)) ?? new Date(String(value))).toLocaleDateString();
   } catch {
     return String(value);
   }
@@ -271,7 +274,7 @@ export function EntityPreview({ entityType, entityId }: EntityPreviewProps) {
   }, [entityType, entityId]);
 
   useEffect(() => {
-    fetchData();
+    void fetchData(); // catches its own errors (error state)
   }, [fetchData]);
 
   if (loading) {
@@ -290,7 +293,7 @@ export function EntityPreview({ entityType, entityId }: EntityPreviewProps) {
         <AlertCircle size={16} className="text-red-400 flex-shrink-0" />
         <p className="text-xs text-red-400 flex-1">{error}</p>
         <button
-          onClick={() => fetchData(true)}
+          onClick={() => void fetchData(true)}
           className="p-1 hover:bg-red-500/20 rounded transition-colors"
           title="Retry"
         >

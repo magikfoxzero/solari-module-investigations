@@ -9,6 +9,7 @@ class InvestigationsServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
+        $this->mergeConfigFrom(__DIR__ . '/../config/investigations-services.php', 'investigations-services');
         $this->app->singleton(InvestigationsModule::class);
     }
 
@@ -33,10 +34,14 @@ class InvestigationsServiceProvider extends ServiceProvider
 
         // Register WebSocket channels with the channel registry
         if ($this->app->bound(\NewSolari\Core\Services\ChannelRegistry::class)) {
-            app(\NewSolari\Core\Services\ChannelRegistry::class)->register('investigation.canvas', [
-                'type' => 'presence',
-                'auth' => config('services.investigations.channel_auth_url', 'http://127.0.0.1:8153/api/investigations/channel-auth'),
-            ], 'investigations');
+            // services.investigations.channel_auth_url was read but no services.php maps it.
+            // A URL or nothing: the registry stores a missing auth as '' (ChannelRegistry::register)
+            $authUrl = config('services.investigations.channel_auth_url') ?? config('investigations-services.channel_auth_url');
+            app(\NewSolari\Core\Services\ChannelRegistry::class)->register(
+                'investigation.canvas',
+                is_string($authUrl) ? ['type' => 'presence', 'auth' => $authUrl] : ['type' => 'presence'],
+                'investigations'
+            );
         }
 
         // Load routes

@@ -66,13 +66,18 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
   const [notes, setNotes] = useState('');
   const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
 
-  // Sync text inputs when node changes
-  useEffect(() => {
+  // Sync text inputs when the selected node changes, not on every update of it (the optimistic
+  // updates from typing here would reset the inputs). Adjusted during render, keyed on the id
+  // (react.dev "Adjusting some state when a prop changes").
+  const nodeId = node?.record_id;
+  const [syncedNodeId, setSyncedNodeId] = useState<string | undefined>(undefined);
+  if (nodeId !== syncedNodeId) {
+    setSyncedNodeId(nodeId);
     if (node) {
       setLabelOverride(node.label_override || '');
       setNotes(node.notes || '');
     }
-  }, [node?.record_id]);
+  }
 
   // Auto-save helper
   const saveUpdate = useCallback(async (data: Partial<InvestigationNodeUpdateInput>) => {
@@ -90,7 +95,7 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
       clearTimeout(debounceTimerRef.current);
     }
     debounceTimerRef.current = setTimeout(() => {
-      saveUpdate(data);
+      void saveUpdate(data); // catches its own errors
     }, 500);
   }, [saveUpdate]);
 
@@ -195,7 +200,8 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
             value={labelOverride}
             onChange={(e) => {
               setLabelOverride(e.target.value);
-              debouncedSave({ label_override: e.target.value || undefined });
+              // emptied: null clears it (undefined is dropped from the PUT, and the API keeps it)
+              debouncedSave({ label_override: e.target.value || null });
             }}
             placeholder={node.display_label || 'Override the display name...'}
             className="w-full px-3 py-2 bg-space-700 border border-space-600 rounded-lg text-sm text-space-100 placeholder:text-space-500 focus:outline-none focus:border-accent"
@@ -212,7 +218,7 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
             value={notes}
             onChange={(e) => {
               setNotes(e.target.value);
-              debouncedSave({ notes: e.target.value || undefined });
+              debouncedSave({ notes: e.target.value || null });
             }}
             placeholder="Notes specific to this investigation..."
             rows={3}
@@ -252,7 +258,7 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
 
         {/* Delete Button */}
         <button
-          onClick={handleDelete}
+          onClick={() => void handleDelete()}
           disabled={isDeleting}
           className="w-full px-4 py-2 bg-red-500/20 hover:bg-red-500/30 text-red-400 rounded-lg text-sm font-medium transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
         >

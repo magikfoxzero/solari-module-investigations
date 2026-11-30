@@ -45,8 +45,8 @@ class UserJoinedCanvas implements ShouldBroadcast
     {
         return [
             'user' => [
-                'record_id' => $this->user->record_id,
-                'username' => $this->user->username,
+                'record_id' => $this->user->getRecordId(),
+                'username' => $this->user->getUsername(),
             ],
             'investigation_id' => $this->investigation->record_id,
             'joined_at' => now()->toISOString(),

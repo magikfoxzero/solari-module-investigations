@@ -2,7 +2,12 @@
 
 namespace NewSolari\Investigations\Controllers;
 
+use NewSolari\Core\Contracts\IdentityUserContract;
 use NewSolari\Core\Http\Traits\RelationshipControllerTrait;
+use NewSolari\Core\Support\ArrayShape;
+use NewSolari\Core\Support\DataOrigin;
+use NewSolari\Core\Support\MalformedDataException;
+use NewSolari\Core\Support\Pagination;
 use NewSolari\Investigations\Events\CanvasStateUpdated;
 use NewSolari\Investigations\Events\ConnectionAdded;
 use NewSolari\Investigations\Events\ConnectionRemoved;
@@ -21,7 +26,6 @@ use NewSolari\Investigations\Models\InvestigationConnection;
 use NewSolari\Investigations\Models\InvestigationDrawing;
 use NewSolari\Investigations\Models\InvestigationNode;
 use NewSolari\Investigations\Services\LayoutService;
-use NewSolari\Investigations\Services\RelationshipDetectionService;
 use NewSolari\Investigations\Services\TimelineService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -31,6 +35,11 @@ use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 
 use NewSolari\Core\Http\BaseController;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
+use Illuminate\Http\Exceptions\HttpResponseException;
+use Illuminate\Auth\AuthenticationException;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Validation\ValidationException;
 
 class InvestigationsController extends BaseController
 {
@@ -46,7 +55,6 @@ class InvestigationsController extends BaseController
      */
     protected ?TimelineService $timelineService = null;
     protected ?LayoutService $layoutService = null;
-    protected ?RelationshipDetectionService $relationshipService = null;
 
     /**
      * Get the Investigations plugin instance.
@@ -82,17 +90,6 @@ class InvestigationsController extends BaseController
     }
 
     /**
-     * Get the RelationshipDetectionService instance.
-     */
-    protected function getRelationshipService(): RelationshipDetectionService
-    {
-        if (!$this->relationshipService) {
-            $this->relationshipService = new RelationshipDetectionService($this->getPlugin());
-        }
-        return $this->relationshipService;
-    }
-
-    /**
      * List investigations with pagination and filtering.
      */
     public function index(Request $request): JsonResponse
@@ -105,8 +102,8 @@ class InvestigationsController extends BaseController
                 return $this->errorResponse('Permission denied', 403);
             }
 
-            $filters = $request->only(['status', 'priority', 'search', 'is_public', 'folder_id']);
-            $perPage = min((int) $request->get('per_page', 15), 100);
+            $filters = $this->listFilters($request, ['status', 'priority', 'search', 'is_public', 'folder_id']);
+            $perPage = Pagination::perPage($request, 15, 100); // core's rule (`integer|min:1` took a JSON true as 1)
             $withRelations = $request->boolean('with_relations', false);
 
             // getInvestigationsQuery handles all filters including search
@@ -115,7 +112,8 @@ class InvestigationsController extends BaseController
             $investigations = $query->paginate($perPage);
 
             return $this->successResponse([
-                'investigations' => $investigations->items(),
+                // with_relations: each one's nodes and connections masked as in show()
+                'investigations' => array_map(fn (Investigation $investigation) => $this->investigationForUser($investigation, $user), self::investigations($investigations->items())),
                 'pagination' => [
                     'current_page' => $investigations->currentPage(),
                     'last_page' => $investigations->lastPage(),
@@ -123,10 +121,34 @@ class InvestigationsController extends BaseController
                     'total' => $investigations->total(),
                 ],
             ]);
+        } catch (HttpExceptionInterface|HttpResponseException|AuthenticationException|AuthorizationException|ValidationException|MalformedDataException $e) {
+            throw $e;
         } catch (\Exception $e) {
             Log::error('List investigations failed', ['error' => $e->getMessage()]);
             return $this->errorResponse('Failed to list investigations', 500);
         }
+    }
+
+    /**
+     * The case number's rules plus: unique among the partition's investigations (deleted ones too,
+     * as the index counts them), $ignore aside. A duplicate was the insert's unique-index violation,
+     * a 500; the index was instance-wide, so another partition's case number refused this one
+     * (2026-11-30, core's TenantIsolationPropertyTest; the index is per partition since
+     * 2026_11_30_000001_scope_investigation_case_numbers_to_partition).
+     *
+     * @param  string|object|list<string|object>  $rules
+     * @return list<string|object>
+     */
+    private static function caseNumberRules(string|object|array $rules, ?string $partitionId, ?string $ignore = null): array
+    {
+        $list = is_string($rules) ? explode('|', $rules) : (is_array($rules) ? $rules : [$rules]);
+        $unique = \Illuminate\Validation\Rule::unique('investigations', 'case_number')->where('partition_id', $partitionId);
+        if ($ignore !== null) {
+            $unique->ignore($ignore, 'record_id');
+        }
+        $list[] = $unique;
+
+        return $list;
     }
 
     /**
@@ -145,15 +167,16 @@ class InvestigationsController extends BaseController
             // Get validation rules and make system fields optional (they're auto-populated)
             $rules = $plugin->getValidationRules();
             unset($rules['partition_id'], $rules['created_by']);
+            $rules['case_number'] = self::caseNumberRules($rules['case_number'] ?? 'nullable|string|max:100', $user->getPartitionId());
 
             $validator = Validator::make($request->all(), $rules);
             if ($validator->fails()) {
                 return $this->errorResponse('Validation failed', 422, ['errors' => $validator->errors()]);
             }
 
-            $data = $validator->validated();
-            $data['partition_id'] = $user->partition_id;
-            $data['created_by'] = $user->record_id;
+            $data = self::validatedFields($validator);
+            $data['partition_id'] = $user->getPartitionId();
+            $data['created_by'] = $user->getRecordId();
 
             $investigation = $plugin->createContainerItem($data, $user);
 
@@ -163,6 +186,8 @@ class InvestigationsController extends BaseController
             ], 201);
         } catch (\Illuminate\Validation\ValidationException $e) {
             return $this->errorResponse('Validation failed', 422, ['errors' => $e->errors()]);
+        } catch (HttpExceptionInterface|HttpResponseException|AuthenticationException|AuthorizationException|MalformedDataException $e) {
+            throw $e;
         } catch (\Exception $e) {
             Log::error('Create investigation failed', ['error' => $e->getMessage()]);
             return $this->errorResponse('Failed to create investigation', 500);
@@ -187,14 +212,16 @@ class InvestigationsController extends BaseController
                 return $this->errorResponse('Permission denied', 403);
             }
 
-            // Filter nodes based on user access to linked entities
-            $visibleNodes = $plugin->getVisibleNodesForUser($investigation->nodes, $user);
+            // nodes and connections masked for this user; visible_nodes (what the SPA reads) is
+            // the same list as nodes
+            $data = $this->investigationForUser($investigation, $user);
+            $data['visible_nodes'] = $data['nodes'];
 
             return $this->successResponse([
-                'investigation' => array_merge($investigation->toArray(), [
-                    'visible_nodes' => $visibleNodes,
-                ]),
+                'investigation' => $data,
             ]);
+        } catch (HttpExceptionInterface|HttpResponseException|AuthenticationException|AuthorizationException|ValidationException|MalformedDataException $e) {
+            throw $e;
         } catch (\Exception $e) {
             Log::error('Show investigation failed', ['error' => $e->getMessage(), 'id' => $id]);
             return $this->errorResponse('Failed to retrieve investigation', 500);
@@ -222,14 +249,15 @@ class InvestigationsController extends BaseController
             $rules = $plugin->getValidationRules();
             $rules['title'] = 'sometimes|string|max:255'; // Make title optional for updates
             unset($rules['partition_id'], $rules['created_by']); // Cannot change these
+            $rules['case_number'] = self::caseNumberRules($rules['case_number'] ?? 'nullable|string|max:100', $investigation->partitionIdOrNull(), $investigation->record_id);
 
             $validator = Validator::make($request->all(), $rules);
             if ($validator->fails()) {
                 return $this->errorResponse('Validation failed', 422, ['errors' => $validator->errors()]);
             }
 
-            $data = $validator->validated();
-            $data['updated_by'] = $user->record_id;
+            $data = self::validatedFields($validator);
+            $data['updated_by'] = $user->getRecordId();
 
             $plugin->updateContainerItem($investigation, $data, $user);
             $investigation->refresh(); // Reload to get updated values
@@ -240,6 +268,8 @@ class InvestigationsController extends BaseController
             ]);
         } catch (\Illuminate\Validation\ValidationException $e) {
             return $this->errorResponse('Validation failed', 422, ['errors' => $e->errors()]);
+        } catch (HttpExceptionInterface|HttpResponseException|AuthenticationException|AuthorizationException|MalformedDataException $e) {
+            throw $e;
         } catch (\Exception $e) {
             Log::error('Update investigation failed', ['error' => $e->getMessage(), 'id' => $id]);
             return $this->errorResponse('Failed to update investigation', 500);
@@ -268,7 +298,7 @@ class InvestigationsController extends BaseController
 
             Log::info('Calling deleteContainerItem', [
                 'investigation_id' => $id,
-                'user_id' => $user->record_id,
+                'user_id' => $user->getRecordId(),
             ]);
 
             $plugin->deleteContainerItem($investigation, $user);
@@ -280,6 +310,8 @@ class InvestigationsController extends BaseController
                 'deleted_id' => $id,
                 'code_version' => '2026-01-03-cascade-delete',
             ]);
+        } catch (HttpExceptionInterface|HttpResponseException|AuthenticationException|AuthorizationException|ValidationException|MalformedDataException $e) {
+            throw $e;
         } catch (\Exception $e) {
             Log::error('Delete investigation failed', ['error' => $e->getMessage(), 'id' => $id]);
             return $this->errorResponse('Failed to delete investigation', 500);
@@ -299,9 +331,12 @@ class InvestigationsController extends BaseController
                 return $this->errorResponse('Permission denied', 403);
             }
 
-            $query = $request->get('q', '');
-            $perPage = min((int) $request->get('per_page', 15), 100);
-            $filters = $request->only(['folder_id']);
+            $query = $this->searchTermFrom($request); // ?q[]=x was a TypeError (500)
+            if ($query instanceof \Illuminate\Http\JsonResponse) {
+                return $query;
+            }
+            $perPage = Pagination::perPage($request, 15, 100);
+            $filters = $this->listFilters($request, ['folder_id']);
 
             // Escape LIKE special characters to prevent pattern injection
             $escapedQuery = str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $query);
@@ -322,6 +357,8 @@ class InvestigationsController extends BaseController
                     'total' => $investigations->total(),
                 ],
             ]);
+        } catch (HttpExceptionInterface|HttpResponseException|AuthenticationException|AuthorizationException|ValidationException|MalformedDataException $e) {
+            throw $e;
         } catch (\Exception $e) {
             Log::error('Search investigations failed', ['error' => $e->getMessage()]);
             return $this->errorResponse('Failed to search investigations', 500);
@@ -341,23 +378,28 @@ class InvestigationsController extends BaseController
                 return $this->errorResponse('Permission denied', 403);
             }
 
-            $filters = $request->only(['status', 'priority', 'is_public']);
-            $includeRelations = $request->boolean('include_relations', false);
+            $filters = $this->listFilters($request, ['status', 'priority', 'is_public']);
+            // with_relations, like index() and the SPA; export() read only include_relations, so
+            // the flag the client sent was ignored. include_relations is still accepted.
+            $includeRelations = $request->boolean('with_relations', $request->boolean('include_relations', false));
 
             // Lower limit when including relations to prevent memory exhaustion
             $maxLimit = $includeRelations ? 500 : 5000;
-            $limit = min((int) $request->get('limit', 1000), $maxLimit);
+            $limit = Pagination::perPage($request, 1000, $maxLimit, 'limit'); // core's rule, as per_page
 
             $investigations = $plugin->getInvestigationsQuery($user, $filters, $includeRelations)
                 ->limit($limit)
                 ->get();
 
             return $this->successResponse([
-                'investigations' => $investigations->toArray(),
+                // with_relations: each one's nodes and connections masked as in show()
+                'investigations' => array_map(fn (Investigation $investigation) => $this->investigationForUser($investigation, $user), self::investigations($investigations->all())),
                 'count' => $investigations->count(),
                 'limit' => $limit,
                 'exported_at' => now()->toIso8601String(),
             ]);
+        } catch (HttpExceptionInterface|HttpResponseException|AuthenticationException|AuthorizationException|ValidationException|MalformedDataException $e) {
+            throw $e;
         } catch (\Exception $e) {
             Log::error('Export investigations failed', ['error' => $e->getMessage()]);
             return $this->errorResponse('Failed to export investigations', 500);
@@ -380,6 +422,8 @@ class InvestigationsController extends BaseController
             $stats = $plugin->getStatistics($user);
 
             return $this->successResponse(['statistics' => $stats]);
+        } catch (HttpExceptionInterface|HttpResponseException|AuthenticationException|AuthorizationException|ValidationException|MalformedDataException $e) {
+            throw $e;
         } catch (\Exception $e) {
             Log::error('Get investigation statistics failed', ['error' => $e->getMessage()]);
             return $this->errorResponse('Failed to get statistics', 500);
@@ -404,11 +448,12 @@ class InvestigationsController extends BaseController
                 return $this->errorResponse('Permission denied', 403);
             }
 
-            $validated = $plugin->validateCanvasStateData($request->all());
+            // the body is a JSON object (a list body: 422)
+            $validated = $plugin->validateCanvasStateData(ArrayShape::asObject($request->all(), DataOrigin::Input));
             $investigation->updateCanvasState($validated);
 
-            // Broadcast canvas state updated event
-            CanvasStateUpdated::dispatch($investigation, $user, $investigation->canvas_state);
+            // Broadcast canvas state updated event (the stored state: an object, as just merged)
+            CanvasStateUpdated::dispatch($investigation, $user, ArrayShape::asObject($investigation->canvas_state ?? [], DataOrigin::Internal, 'canvas_state'));
 
             return $this->successResponse([
                 'canvas_state' => $investigation->canvas_state,
@@ -416,6 +461,8 @@ class InvestigationsController extends BaseController
             ]);
         } catch (\Illuminate\Validation\ValidationException $e) {
             return $this->errorResponse('Validation failed', 422, ['errors' => $e->errors()]);
+        } catch (HttpExceptionInterface|HttpResponseException|AuthenticationException|AuthorizationException|MalformedDataException $e) {
+            throw $e;
         } catch (\Exception $e) {
             Log::error('Update canvas state failed', ['error' => $e->getMessage(), 'id' => $id]);
             return $this->errorResponse('Failed to update canvas state', 500);
@@ -450,10 +497,34 @@ class InvestigationsController extends BaseController
             if (empty($entityType) || empty($entityId)) {
                 return $this->errorResponse('entity_type and entity_id are required', 400);
             }
+            // Text: an entity_id sent as an array reached resolveEntity(string, string), a
+            // TypeError (500)
+            $types = Validator::make(['entity_type' => $entityType, 'entity_id' => $entityId], [
+                'entity_type' => 'string',
+                'entity_id' => 'string|max:36',
+            ]);
+            if ($types->fails() || ! is_string($entityType) || ! is_string($entityId)) {
+                return $this->errorResponse('Validation failed', 422, ['errors' => $types->errors()]);
+            }
 
             // Validate entity_type is in the linkable list (prevents injection)
-            if (!in_array($entityType, $plugin->getLinkableEntityTypes())) {
+            if (!in_array($entityType, $plugin->getLinkableEntityTypes(), true)) {
                 return $this->errorResponse('Invalid entity type', 400);
+            }
+
+            // Verify the entity actually exists and user can access it - before the restore branch
+            // below too: a restored node is returned with its display_label (the record's title),
+            // and restoring used to skip this check, so a collaborator re-adding a removed node
+            // read the title of a record they cannot open (TLA+ verification/tla/authz,
+            // MCDefectNodeRestore).
+            $linkedEntity = $plugin->resolveEntity($entityType, $entityId);
+            if (!$linkedEntity) {
+                return $this->errorResponse('Entity not found', 404);
+            }
+
+            // Check user has access to the entity being linked
+            if (!$plugin->canUserAccessLinkedEntity($entityType, $entityId, $user)) {
+                return $this->errorResponse('You do not have access to this entity', 403);
             }
 
             // Check if entity already exists on canvas (including soft-deleted)
@@ -469,12 +540,20 @@ class InvestigationsController extends BaseController
                     return $this->errorResponse('Entity already on canvas', 409);
                 }
 
-                // Node was soft-deleted, restore it with new position
+                // Node was soft-deleted, restore it with new position. The position and size
+                // are checked as on create (validateNodeData() runs on create only): an array or
+                // text there reached the UPDATE, a 500, and a null cleared a NOT NULL column.
+                $placementFields = ['x', 'y', 'width', 'height'];
+                $placement = Validator::make($request->only($placementFields), array_intersect_key(
+                    $plugin->getNodeValidationRules(), array_flip($placementFields)));
+                if ($placement->fails()) {
+                    return $this->errorResponse('Validation failed', 422, ['errors' => $placement->errors()]);
+                }
                 $existingNode->update([
-                    'x' => $request->input('x', $existingNode->x),
-                    'y' => $request->input('y', $existingNode->y),
-                    'width' => $request->input('width', $existingNode->width),
-                    'height' => $request->input('height', $existingNode->height),
+                    'x' => $request->filled('x') ? $request->float('x') : $existingNode->x,
+                    'y' => $request->filled('y') ? $request->float('y') : $existingNode->y,
+                    'width' => $request->filled('width') ? $request->float('width') : $existingNode->width,
+                    'height' => $request->filled('height') ? $request->float('height') : $existingNode->height,
                     'deleted' => false,
                     'deleted_by' => null,
                 ]);
@@ -484,6 +563,9 @@ class InvestigationsController extends BaseController
 
                 // Include display_label in response
                 $restoredNode = $existingNode->fresh();
+                if ($restoredNode === null) {
+                    return $this->errorResponse('Node not found', 404); // deleted meanwhile
+                }
                 $nodeData = $restoredNode->toArray();
                 $nodeData['display_label'] = $restoredNode->display_label;
 
@@ -493,18 +575,7 @@ class InvestigationsController extends BaseController
                 ], 201);
             }
 
-            // Verify the entity actually exists and user can access it
-            $linkedEntity = $plugin->resolveEntity($entityType, $entityId);
-            if (!$linkedEntity) {
-                return $this->errorResponse('Entity not found', 404);
-            }
-
-            // Check user has access to the entity being linked
-            if (!$plugin->canUserAccessLinkedEntity($entityType, $entityId, $user)) {
-                return $this->errorResponse('You do not have access to this entity', 403);
-            }
-
-            $data = $request->all();
+            $data = ArrayShape::asObject($request->all(), DataOrigin::Input); // a JSON object (a list body: 422)
             $data['investigation_id'] = $investigationId;
             $validated = $plugin->validateNodeData($data);
             $validated['partition_id'] = $investigation->partition_id;
@@ -526,6 +597,8 @@ class InvestigationsController extends BaseController
             return $this->errorResponse('Validation failed', 422, ['errors' => $e->errors()]);
         } catch (\InvalidArgumentException $e) {
             return $this->errorResponse($e->getMessage(), 400);
+        } catch (HttpExceptionInterface|HttpResponseException|AuthenticationException|AuthorizationException|MalformedDataException $e) {
+            throw $e;
         } catch (\Exception $e) {
             Log::error('Add node failed', ['error' => $e->getMessage()]);
             return $this->errorResponse('Failed to add node', 500);
@@ -580,7 +653,7 @@ class InvestigationsController extends BaseController
             }
 
             // Track if only position changed for more specific event
-            $validated = $validator->validated();
+            $validated = self::validatedFields($validator);
             $positionOnly = count(array_diff(array_keys($validated), ['x', 'y', 'z_index'])) === 0;
 
             $node->fill($validated);
@@ -597,6 +670,8 @@ class InvestigationsController extends BaseController
                 'node' => $node->toArray(),
                 'message' => 'Node updated successfully',
             ]);
+        } catch (HttpExceptionInterface|HttpResponseException|AuthenticationException|AuthorizationException|ValidationException|MalformedDataException $e) {
+            throw $e;
         } catch (\Exception $e) {
             Log::error('Update node failed', ['error' => $e->getMessage()]);
             return $this->errorResponse('Failed to update node', 500);
@@ -634,11 +709,12 @@ class InvestigationsController extends BaseController
                     $query->where('from_node_id', $nodeId)
                           ->orWhere('to_node_id', $nodeId);
                 })
-                ->pluck('record_id')
-                ->toArray();
+                ->get()
+                ->map(fn (InvestigationConnection $connection): string => $connection->record_id)
+                ->all();
 
             // Soft delete node with audit trail
-            $node->deleted_by = $user->record_id;
+            $node->deleted_by = $user->getRecordId();
             $node->delete();
 
             // Also soft delete related connections (scoped to this investigation)
@@ -647,7 +723,7 @@ class InvestigationsController extends BaseController
                     $query->where('from_node_id', $nodeId)
                           ->orWhere('to_node_id', $nodeId);
                 })
-                ->update(['deleted' => true, 'deleted_by' => $user->record_id]);
+                ->update(['deleted' => true, 'deleted_by' => $user->getRecordId()]);
 
             // Broadcast node removed event
             NodeRemoved::dispatch($nodeId, $investigationId, $user);
@@ -660,6 +736,8 @@ class InvestigationsController extends BaseController
             return $this->successResponse([
                 'message' => 'Node removed successfully',
             ]);
+        } catch (HttpExceptionInterface|HttpResponseException|AuthenticationException|AuthorizationException|ValidationException|MalformedDataException $e) {
+            throw $e;
         } catch (\Exception $e) {
             Log::error('Remove node failed', ['error' => $e->getMessage()]);
             return $this->errorResponse('Failed to remove node', 500);
@@ -702,16 +780,22 @@ class InvestigationsController extends BaseController
             DB::transaction(function () use ($entities, $investigation, $user, $plugin, $linkableTypes, &$created, &$createdNodes, &$skipped) {
                 foreach ($entities as $index => $entity) {
                     // Validate required fields
-                    if (!isset($entity['entity_type'], $entity['entity_id'])) {
+                    if (! is_array($entity) || !isset($entity['entity_type'], $entity['entity_id'])) {
                         $skipped[] = ['index' => $index, 'reason' => 'Missing entity_type or entity_id'];
                         continue;
                     }
 
                     $entityType = $entity['entity_type'];
                     $entityId = $entity['entity_id'];
+                    // text: an entity_id sent as an array reached hasEntity(string, string), a
+                    // TypeError (500) that failed the whole batch
+                    if (! is_string($entityType) || ! is_string($entityId)) {
+                        $skipped[] = ['index' => $index, 'reason' => 'entity_type and entity_id must be strings'];
+                        continue;
+                    }
 
                     // Validate entity type
-                    if (!in_array($entityType, $linkableTypes)) {
+                    if (!in_array($entityType, $linkableTypes, true)) {
                         $skipped[] = ['index' => $index, 'reason' => 'Invalid entity type'];
                         continue;
                     }
@@ -769,6 +853,8 @@ class InvestigationsController extends BaseController
                 'skipped_count' => count($skipped),
                 'message' => 'Bulk add completed',
             ], 201);
+        } catch (HttpExceptionInterface|HttpResponseException|AuthenticationException|AuthorizationException|ValidationException|MalformedDataException $e) {
+            throw $e;
         } catch (\Exception $e) {
             Log::error('Bulk add nodes failed', ['error' => $e->getMessage()]);
             return $this->errorResponse('Failed to add nodes', 500);
@@ -805,15 +891,19 @@ class InvestigationsController extends BaseController
 
             // Validate each position entry
             $validatedPositions = [];
-            foreach ($positions as $index => $pos) {
-                if (!isset($pos['node_id'], $pos['x'], $pos['y'])) {
-                    continue; // Skip invalid entries
+            foreach ($positions as $pos) {
+                // Skip invalid entries: a node id that is not text ("Array to string conversion"
+                // in the (string) cast, a 500 for the whole batch) or a coordinate that is not a
+                // number (the (float) cast moved the node to 0, or to 1 for an array)
+                if (! is_array($pos) || ! isset($pos['node_id'], $pos['x'], $pos['y'])
+                    || ! is_string($pos['node_id']) || ! is_numeric($pos['x']) || ! is_numeric($pos['y'])) {
+                    continue;
                 }
 
                 // Validate bounds
                 $x = (float) $pos['x'];
                 $y = (float) $pos['y'];
-                $zIndex = isset($pos['z_index']) ? (int) $pos['z_index'] : null;
+                $zIndex = isset($pos['z_index']) && is_numeric($pos['z_index']) ? (int) $pos['z_index'] : null;
 
                 if ($x < -100000 || $x > 100000 || $y < -100000 || $y > 100000) {
                     continue; // Skip out-of-bounds entries
@@ -824,7 +914,7 @@ class InvestigationsController extends BaseController
                 }
 
                 $validatedPositions[] = [
-                    'node_id' => (string) $pos['node_id'],
+                    'node_id' => $pos['node_id'],
                     'x' => $x,
                     'y' => $y,
                     'z_index' => $zIndex,
@@ -863,6 +953,8 @@ class InvestigationsController extends BaseController
                 'message' => 'Node positions updated successfully',
                 'updated_count' => count($validatedPositions),
             ]);
+        } catch (HttpExceptionInterface|HttpResponseException|AuthenticationException|AuthorizationException|ValidationException|MalformedDataException $e) {
+            throw $e;
         } catch (\Exception $e) {
             Log::error('Update node positions failed', ['error' => $e->getMessage()]);
             return $this->errorResponse('Failed to update node positions', 500);
@@ -889,7 +981,7 @@ class InvestigationsController extends BaseController
                 return $this->errorResponse('Permission denied', 403);
             }
 
-            $data = $request->all();
+            $data = ArrayShape::asObject($request->all(), DataOrigin::Input); // a JSON object (a list body: 422)
             $data['investigation_id'] = $investigationId;
 
             // Verify both nodes belong to this investigation (security check)
@@ -927,6 +1019,8 @@ class InvestigationsController extends BaseController
             ], 201);
         } catch (\Illuminate\Validation\ValidationException $e) {
             return $this->errorResponse('Validation failed', 422, ['errors' => $e->errors()]);
+        } catch (HttpExceptionInterface|HttpResponseException|AuthenticationException|AuthorizationException|MalformedDataException $e) {
+            throw $e;
         } catch (\Exception $e) {
             Log::error('Create connection failed', ['error' => $e->getMessage()]);
             return $this->errorResponse('Failed to create connection', 500);
@@ -986,7 +1080,7 @@ class InvestigationsController extends BaseController
                 return $this->errorResponse('Validation failed', 422, ['errors' => $validator->errors()]);
             }
 
-            $connection->fill($validator->validated());
+            $connection->fill(self::validatedFields($validator));
             $connection->save();
 
             // Broadcast connection updated event
@@ -996,6 +1090,8 @@ class InvestigationsController extends BaseController
                 'connection' => $connection->toArray(),
                 'message' => 'Connection updated successfully',
             ]);
+        } catch (HttpExceptionInterface|HttpResponseException|AuthenticationException|AuthorizationException|ValidationException|MalformedDataException $e) {
+            throw $e;
         } catch (\Exception $e) {
             Log::error('Update connection failed', ['error' => $e->getMessage()]);
             return $this->errorResponse('Failed to update connection', 500);
@@ -1028,7 +1124,7 @@ class InvestigationsController extends BaseController
             }
 
             // Soft delete with audit trail
-            $connection->deleted_by = $user->record_id;
+            $connection->deleted_by = $user->getRecordId();
             $connection->delete();
 
             // Broadcast connection removed event
@@ -1037,6 +1133,8 @@ class InvestigationsController extends BaseController
             return $this->successResponse([
                 'message' => 'Connection deleted successfully',
             ]);
+        } catch (HttpExceptionInterface|HttpResponseException|AuthenticationException|AuthorizationException|ValidationException|MalformedDataException $e) {
+            throw $e;
         } catch (\Exception $e) {
             Log::error('Delete connection failed', ['error' => $e->getMessage()]);
             return $this->errorResponse('Failed to delete connection', 500);
@@ -1065,7 +1163,7 @@ class InvestigationsController extends BaseController
             $entityType = $request->input('entity_type');
             $entityId = $request->input('entity_id');
 
-            if (!$entityType || !$entityId) {
+            if (!$entityType || !$entityId || !is_string($entityType) || !is_string($entityId)) {
                 return $this->errorResponse('entity_type and entity_id are required', 400);
             }
 
@@ -1074,20 +1172,36 @@ class InvestigationsController extends BaseController
                 return $this->errorResponse('Invalid entity type', 400);
             }
 
+            // The named record is the one whose relationships are looked up, so, as for a
+            // relationship listing (RelationshipControllerTrait::listRelationships), the caller
+            // must be able to read it: not found (or in another partition) 404, unreadable 403.
+            // This answered with the relationship rows of any id the caller named (2026-11-29).
+            // The canvas end of each row is named by type and id only, which the listing keeps
+            // for an end it redacts.
+            if (! $plugin->resolveEntity($entityType, (string) $entityId)) {
+                return $this->errorResponse('Entity not found', 404);
+            }
+            if (! $plugin->canUserAccessLinkedEntity($entityType, (string) $entityId, $user)) {
+                return $this->relationshipEntityUnreadableResponse();
+            }
+
             // Get existing entities on the canvas
             $existingEntities = $investigation->getLinkedEntityIds();
 
             $relationships = $plugin->findExistingRelationships(
                 $existingEntities,
                 $entityType,
-                $entityId,
-                $investigation->partition_id
+                (string) $entityId,
+                $investigation->partition_id,
+                $user
             );
 
             return $this->successResponse([
                 'relationships' => $relationships,
                 'count' => count($relationships),
             ]);
+        } catch (HttpExceptionInterface|HttpResponseException|AuthenticationException|AuthorizationException|ValidationException|MalformedDataException $e) {
+            throw $e;
         } catch (\Exception $e) {
             Log::error('Find existing relationships failed', ['error' => $e->getMessage()]);
             return $this->errorResponse('Failed to find relationships', 500);
@@ -1115,12 +1229,20 @@ class InvestigationsController extends BaseController
                 return $this->errorResponse('Permission denied', 403);
             }
 
+            // The options are client input: a date range of arrays reached filterByDateRange(?string)
+            // (a TypeError) and an unparsable date Carbon::parse() there (an exception): 500s
+            $request->validate([
+                'group_by' => 'nullable|string',
+                'start_date' => 'nullable|string|date',
+                'end_date' => 'nullable|string|date',
+            ]);
+
             // Use TimelineService to extract timeline data
             $timelineData = $this->getTimelineService()->extractTimeline($investigation, $user);
 
             // Optional: group by period if requested
-            $groupBy = $request->input('group_by');
-            if ($groupBy && in_array($groupBy, ['day', 'week', 'month', 'year'])) {
+            $groupBy = $request->string('group_by')->toString();
+            if (in_array($groupBy, ['day', 'week', 'month', 'year'], true)) {
                 $timelineData['grouped'] = $this->getTimelineService()->groupEventsByPeriod(
                     $timelineData['events'],
                     $groupBy
@@ -1128,8 +1250,8 @@ class InvestigationsController extends BaseController
             }
 
             // Optional: filter by date range
-            $startDate = $request->input('start_date');
-            $endDate = $request->input('end_date');
+            $startDate = $request->filled('start_date') ? $request->string('start_date')->toString() : null;
+            $endDate = $request->filled('end_date') ? $request->string('end_date')->toString() : null;
             if ($startDate || $endDate) {
                 $timelineData['events'] = $this->getTimelineService()->filterByDateRange(
                     $timelineData['events'],
@@ -1140,6 +1262,8 @@ class InvestigationsController extends BaseController
             }
 
             return $this->successResponse($timelineData);
+        } catch (HttpExceptionInterface|HttpResponseException|AuthenticationException|AuthorizationException|ValidationException|MalformedDataException $e) {
+            throw $e;
         } catch (\Exception $e) {
             Log::error('Get timeline failed', ['error' => $e->getMessage()]);
             return $this->errorResponse('Failed to get timeline data', 500);
@@ -1165,31 +1289,20 @@ class InvestigationsController extends BaseController
                 return $this->errorResponse('Permission denied', 403);
             }
 
-            // Get visible nodes
-            $visibleNodes = $plugin->getVisibleNodesForUser($investigation->nodes, $user);
+            // nodes and connections masked for this user (maskedCanvas())
+            [$visibleNodes, $connections] = $this->maskedCanvas($investigation, $user, withProperties: true);
             $visibleNodeIds = array_column($visibleNodes, 'record_id');
 
             // Filter connections to only include those between visible nodes
-            $connections = $investigation->connections
-                ->filter(function ($conn) use ($visibleNodeIds) {
-                    return in_array($conn->from_node_id, $visibleNodeIds)
-                        && in_array($conn->to_node_id, $visibleNodeIds);
-                })
-                ->map(function ($conn) {
-                    return array_merge($conn->toArray(), [
-                        'visual_properties' => $conn->visual_properties,
-                        'relationship_properties' => $conn->relationship_properties,
-                    ]);
-                })
-                ->values()
-                ->toArray();
+            $connections = array_values(array_filter($connections, fn (array $conn) => in_array($conn['from_node_id'], $visibleNodeIds)
+                && in_array($conn['to_node_id'], $visibleNodeIds)));
 
             // Get entity visual config for styling
             $visualConfig = $plugin->getEntityVisualConfig();
 
             // Enrich nodes with visual configuration
-            $enrichedNodes = array_map(function ($node) use ($visualConfig) {
-                $config = $visualConfig[$node['entity_type']] ?? [
+            $enrichedNodes = array_map(function (array $node) use ($visualConfig) {
+                $config = $visualConfig[ArrayShape::string($node, 'entity_type')] ?? [
                     'icon' => 'help-circle',
                     'color' => '#6b7280',
                     'backgroundColor' => '#f3f4f6',
@@ -1204,7 +1317,7 @@ class InvestigationsController extends BaseController
                     'visual_properties' => $drawing->visual_properties,
                     'bounds' => $drawing->bounds,
                 ]);
-            })->toArray();
+            })->values()->all();
 
             // Calculate canvas bounds using LayoutService
             $bounds = $this->getLayoutService()->calculateCanvasBounds($enrichedNodes, $drawings);
@@ -1221,6 +1334,8 @@ class InvestigationsController extends BaseController
                     'drawings' => count($drawings),
                 ],
             ]);
+        } catch (HttpExceptionInterface|HttpResponseException|AuthenticationException|AuthorizationException|ValidationException|MalformedDataException $e) {
+            throw $e;
         } catch (\Exception $e) {
             Log::error('Get graph failed', ['error' => $e->getMessage()]);
             return $this->errorResponse('Failed to get graph data', 500);
@@ -1245,18 +1360,36 @@ class InvestigationsController extends BaseController
                 return $this->errorResponse('Permission denied', 403);
             }
 
-            $layoutType = $request->input('layout_type', 'grid');
             $layoutService = $this->getLayoutService();
+            // client input: a layout_type of null or an array reached isValidLayoutType(string), a
+            // TypeError (500); the layout options were the whole body, cast with (float)
+            $request->validate([
+                'layout_type' => 'nullable|string',
+                ...array_fill_keys($layoutService->optionNames(), 'nullable|numeric'),
+            ]);
+            $layoutType = $request->filled('layout_type') ? $request->string('layout_type')->toString() : 'grid';
+            $options = [];
+            foreach ($layoutService->optionNames() as $option) {
+                if ($request->filled($option)) {
+                    $options[$option] = $request->float($option);
+                }
+            }
 
             if (!$layoutService->isValidLayoutType($layoutType)) {
                 return $this->errorResponse('Invalid layout type. Valid types: ' . implode(', ', $layoutService->getValidLayoutTypes()), 400);
             }
 
-            $nodes = $investigation->nodes->toArray();
-            $connections = $investigation->connections->toArray();
+            // what the layout reads of the canvas (each node's id, position and size; each
+            // connection's ends), with the values toArray() gave it
+            $nodes = array_values($investigation->nodes->map(fn (InvestigationNode $node): array => [
+                'record_id' => $node->record_id, 'x' => $node->x, 'y' => $node->y, 'width' => $node->width, 'height' => $node->height,
+            ])->all());
+            $connections = array_values($investigation->connections->map(fn (InvestigationConnection $connection): array => [
+                'from_node_id' => $connection->from_node_id, 'to_node_id' => $connection->to_node_id,
+            ])->all());
 
             // Apply layout algorithm using LayoutService
-            $newPositions = $layoutService->calculateLayout($layoutType, $nodes, $connections, $request->all());
+            $newPositions = $layoutService->calculateLayout($layoutType, $nodes, $connections, $options);
 
             // Update node positions
             DB::transaction(function () use ($newPositions, $investigationId) {
@@ -1291,6 +1424,8 @@ class InvestigationsController extends BaseController
                 ],
                 'message' => 'Layout applied successfully',
             ]);
+        } catch (HttpExceptionInterface|HttpResponseException|AuthenticationException|AuthorizationException|ValidationException|MalformedDataException $e) {
+            throw $e;
         } catch (\Exception $e) {
             Log::error('Apply layout failed', ['error' => $e->getMessage()]);
             return $this->errorResponse('Failed to apply layout', 500);
@@ -1338,7 +1473,7 @@ class InvestigationsController extends BaseController
                 return $this->errorResponse('Validation failed', 422, ['errors' => $validator->errors()]);
             }
 
-            $data = $validator->validated();
+            $data = self::validatedFields($validator);
             $data['investigation_id'] = $investigationId;
             $data['partition_id'] = $investigation->partition_id;
 
@@ -1351,6 +1486,8 @@ class InvestigationsController extends BaseController
                 'drawing' => $drawing->toArray(),
                 'message' => 'Drawing added successfully',
             ], 201);
+        } catch (HttpExceptionInterface|HttpResponseException|AuthenticationException|AuthorizationException|ValidationException|MalformedDataException $e) {
+            throw $e;
         } catch (\Exception $e) {
             Log::error('Add drawing failed', [
                 'error' => $e->getMessage(),
@@ -1408,7 +1545,7 @@ class InvestigationsController extends BaseController
                 return $this->errorResponse('Validation failed', 422, ['errors' => $validator->errors()]);
             }
 
-            $drawing->fill($validator->validated());
+            $drawing->fill(self::validatedFields($validator));
             $drawing->save();
 
             // Broadcast drawing updated event
@@ -1418,6 +1555,8 @@ class InvestigationsController extends BaseController
                 'drawing' => $drawing->toArray(),
                 'message' => 'Drawing updated successfully',
             ]);
+        } catch (HttpExceptionInterface|HttpResponseException|AuthenticationException|AuthorizationException|ValidationException|MalformedDataException $e) {
+            throw $e;
         } catch (\Exception $e) {
             Log::error('Update drawing failed', ['error' => $e->getMessage()]);
             return $this->errorResponse('Failed to update drawing', 500);
@@ -1450,7 +1589,7 @@ class InvestigationsController extends BaseController
             }
 
             // Soft delete with audit trail
-            $drawing->deleted_by = $user->record_id;
+            $drawing->deleted_by = $user->getRecordId();
             $drawing->delete();
 
             // Broadcast drawing removed event
@@ -1459,6 +1598,8 @@ class InvestigationsController extends BaseController
             return $this->successResponse([
                 'message' => 'Drawing deleted successfully',
             ]);
+        } catch (HttpExceptionInterface|HttpResponseException|AuthenticationException|AuthorizationException|ValidationException|MalformedDataException $e) {
+            throw $e;
         } catch (\Exception $e) {
             Log::error('Delete drawing failed', ['error' => $e->getMessage()]);
             return $this->errorResponse('Failed to delete drawing', 500);
@@ -1501,8 +1642,8 @@ class InvestigationsController extends BaseController
 
             DB::transaction(function () use ($drawings, $investigationId, $investigation, $validTools, $validLineStyles, $validArrowTypes, &$createdDrawings, &$updatedDrawings) {
                 foreach ($drawings as $drawingData) {
-                    // Skip invalid entries - validate tool
-                    if (!isset($drawingData['tool']) || !in_array($drawingData['tool'], $validTools)) {
+                    // Skip invalid entries - validate tool (strict: loosely, true was every tool)
+                    if (! is_array($drawingData) || !isset($drawingData['tool']) || !in_array($drawingData['tool'], $validTools, true)) {
                         continue;
                     }
 
@@ -1520,7 +1661,7 @@ class InvestigationsController extends BaseController
                     $validPoints = [];
                     $pointsValid = true;
                     foreach ($drawingData['points'] as $point) {
-                        if (!isset($point['x'], $point['y']) || !is_numeric($point['x']) || !is_numeric($point['y'])) {
+                        if (! is_array($point) || !isset($point['x'], $point['y']) || !is_numeric($point['x']) || !is_numeric($point['y'])) {
                             $pointsValid = false;
                             break;
                         }
@@ -1553,7 +1694,7 @@ class InvestigationsController extends BaseController
                     }
 
                     $lineStyle = null;
-                    if (isset($drawingData['line_style']) && in_array($drawingData['line_style'], $validLineStyles)) {
+                    if (isset($drawingData['line_style']) && in_array($drawingData['line_style'], $validLineStyles, true)) {
                         $lineStyle = $drawingData['line_style'];
                     }
 
@@ -1563,7 +1704,7 @@ class InvestigationsController extends BaseController
                     }
 
                     $arrowType = null;
-                    if (isset($drawingData['arrow_type']) && in_array($drawingData['arrow_type'], $validArrowTypes)) {
+                    if (isset($drawingData['arrow_type']) && in_array($drawingData['arrow_type'], $validArrowTypes, true)) {
                         $arrowType = $drawingData['arrow_type'];
                     }
 
@@ -1622,10 +1763,138 @@ class InvestigationsController extends BaseController
                 'created' => count($createdDrawings),
                 'updated' => count($updatedDrawings),
             ]);
+        } catch (HttpExceptionInterface|HttpResponseException|AuthenticationException|AuthorizationException|ValidationException|MalformedDataException $e) {
+            throw $e;
         } catch (\Exception $e) {
             Log::error('Batch update drawings failed', ['error' => $e->getMessage()]);
             return $this->errorResponse('Failed to process drawings', 500);
         }
+    }
+
+    /**
+     * What was written on a connection about the relationship, left out when an end is a node the
+     * viewer may not read (maskedCanvas()).
+     */
+    private const RESTRICTED_CONNECTION_FIELDS = ['relationship_type', 'relationship_label', 'sentiment', 'weight', 'notes'];
+
+    /**
+     * The canvas as this user may see it: [nodes, connections], as arrays.
+     *
+     * Nodes are getVisibleNodesForUser()'s: a node whose record the user may not read keeps its
+     * place, size, type and id ("Restricted Entity"), not its notes or tags — and here not its
+     * label_override either, which getVisibleNodesForUser() leaves although the display_label it
+     * masks IS the label_override when one is set. A connection with such a node at either end
+     * keeps what draws it (ends, sides, style, path, colour, thickness, arrows) but not what was
+     * written about the relationship (RESTRICTED_CONNECTION_FIELDS): no more than the masked node
+     * says. show() returned the raw nodes and connections next to the masked visible_nodes, so a
+     * restricted node's notes, tags and label_override were in every response (2026-11-29);
+     * index/export with_relations and graph returned them unmasked too.
+     *
+     * @return array{0: array<int, array<string, mixed>>, 1: array<int, array<string, mixed>>}
+     */
+    private function maskedCanvas(Investigation $investigation, IdentityUserContract $user, bool $withProperties = false): array
+    {
+        $nodes = $this->getPlugin()->getVisibleNodesForUser($investigation->nodes, $user);
+        $restricted = [];
+        foreach ($nodes as $i => $node) {
+            if (empty($node['can_access'])) {
+                $nodes[$i]['label_override'] = null;
+                $restricted[ArrayShape::string($node, 'record_id')] = true; // our stored node's id
+            }
+        }
+
+        $connections = $investigation->connections->map(function (InvestigationConnection $connection) use ($restricted, $withProperties) {
+            if (isset($restricted[(string) $connection->from_node_id]) || isset($restricted[(string) $connection->to_node_id])) {
+                // a copy, never saved
+                $connection = (clone $connection)->forceFill(array_fill_keys(self::RESTRICTED_CONNECTION_FIELDS, null));
+            }
+            $data = $connection->toArray();
+            if ($withProperties) {
+                $data['visual_properties'] = $connection->visual_properties;
+                $data['relationship_properties'] = $connection->relationship_properties;
+            }
+
+            return $data;
+        })->values()->all();
+
+        return [$nodes, $connections];
+    }
+
+    /**
+     * The results of getInvestigationsQuery() as Investigations. Core's getContainerQuery()
+     * builds the query from getContainerModel(), a plain string, so its rows are typed as Model.
+     *
+     * @param  iterable<mixed>  $rows
+     * @return list<Investigation>
+     */
+    private static function investigations(iterable $rows): array
+    {
+        $investigations = [];
+        foreach ($rows as $row) {
+            if (! $row instanceof Investigation) {
+                throw new \LogicException('getInvestigationsQuery() returned a '.get_debug_type($row));
+            }
+            $investigations[] = $row;
+        }
+
+        return $investigations;
+    }
+
+    /**
+     * The list filters the request sends, for getInvestigationsQuery(): core's getContainerQuery()
+     * applies each as a where(), and `search` through applySearchFilter(string). Text only, and an
+     * empty one is no filter: ?search[]=x, or ?search= (null after ConvertEmptyStringsToNull),
+     * reached applySearchFilter() as an array or null, a TypeError (500).
+     *
+     * @param  list<string>  $names
+     * @return array<string, string>
+     */
+    private function listFilters(Request $request, array $names): array
+    {
+        $request->validate(array_fill_keys($names, 'nullable|string|max:255'));
+
+        $filters = [];
+        foreach ($names as $name) {
+            if ($request->filled($name)) {
+                $filters[$name] = $request->string($name)->toString();
+            }
+        }
+
+        return $filters;
+    }
+
+    /**
+     * A passed validator's validated(): keyed by the rules' attribute names, so every key is a
+     * string (Validator::validated() is typed as a bare array; this never fails).
+     *
+     * @return array<string, mixed>
+     */
+    private static function validatedFields(\Illuminate\Contracts\Validation\Validator $validator): array
+    {
+        return ArrayShape::asObject($validator->validated(), DataOrigin::Input);
+    }
+
+    /**
+     * The investigation as an array, with its nodes and connections (when loaded) masked for
+     * this user: maskedCanvas().
+     *
+     * @return array<string, mixed>
+     */
+    private function investigationForUser(Investigation $investigation, IdentityUserContract $user): array
+    {
+        $data = $investigation->toArray();
+        if ($investigation->relationLoaded('nodes') || $investigation->relationLoaded('connections')) {
+            if (! $investigation->relationLoaded('nodes')) {
+                $investigation->load('nodes'); // the connections' ends must be checked
+            }
+            [$nodes, $connections] = $this->maskedCanvas($investigation, $user);
+            $data['nodes'] = $nodes;
+            if ($investigation->relationLoaded('connections')) {
+                $data['connections'] = $connections;
+            }
+        }
+
+        return $data;
     }
 
     /**
@@ -1654,6 +1923,31 @@ class InvestigationsController extends BaseController
     }
 
     /**
+     * The route gates of the REST read endpoints, for a caller that doesn't pass through them
+     * (channel-auth): module.enabled:investigations, partition.app:investigations-meta-app
+     * (enabled, and admin-only apps for admins only) and permission:investigations.read.
+     */
+    private function canUseInvestigationsApp(IdentityUser $user, string $partitionId): bool
+    {
+        if (app()->bound(\NewSolari\Core\Module\ModuleRegistry::class)
+            && !app(\NewSolari\Core\Module\ModuleRegistry::class)->isEnabled('investigations')) {
+            return false;
+        }
+
+        $apps = app(\NewSolari\Core\Contracts\PartitionAppServiceContract::class);
+        if (!$apps->isEnabled($partitionId, 'investigations-meta-app')) {
+            return false;
+        }
+
+        $isAdmin = $user->is_system_user || $user->isPartitionAdmin($partitionId);
+        if ($apps->isAdminOnly($partitionId, 'investigations-meta-app') && !$isAdmin) {
+            return false;
+        }
+
+        return $isAdmin || $user->hasPermission('investigations.read');
+    }
+
+    /**
      * Channel authorization callback — called by WebSocket service
      * to verify whether a user can access an investigation canvas channel.
      *
@@ -1668,9 +1962,10 @@ class InvestigationsController extends BaseController
                 'resource_id' => 'required|string',
             ]);
 
-            $userId = $request->input('user_id');
-            $partitionId = $request->input('partition_id');
-            $resourceId = $request->input('resource_id');
+            // strings: validated above (input() is typed mixed; find() of an array is a Collection)
+            $userId = $request->string('user_id')->value();
+            $partitionId = $request->string('partition_id')->value();
+            $resourceId = $request->string('resource_id')->value();
 
             $investigation = Investigation::where('record_id', $resourceId)
                 ->where('partition_id', $partitionId)
@@ -1681,7 +1976,14 @@ class InvestigationsController extends BaseController
             }
 
             $user = IdentityUser::find($userId);
-            if (!$user) {
+            if (!$user || !$user->is_active) {
+                return response()->json(['authorized' => false]);
+            }
+
+            // What REST asks before any record check (routes/api.php): the module and the
+            // partition's investigations app open to this user, and investigations.read
+            // (CheckPermission: system users and the partition's admins bypass it).
+            if (!$this->canUseInvestigationsApp($user, $partitionId)) {
                 return response()->json(['authorized' => false]);
             }
 
@@ -1693,6 +1995,8 @@ class InvestigationsController extends BaseController
             }
 
             return response()->json(['authorized' => false]);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return $this->handleValidationException($e); // was swallowed by catch (\Exception) as a 500
         } catch (\Exception $e) {
             Log::error('InvestigationsController channelAuth error', [
                 'error' => $e->getMessage(),

@@ -39,6 +39,9 @@ class NodeUpdated implements ShouldBroadcast
     /**
      * Get the data to broadcast.
      *
+     * Ids and geometry only — see NodeAdded::broadcastWith(): REST masks notes, tags and label
+     * per viewer, so clients refetch the node over REST instead of trusting a shared payload.
+     *
      * @return array<string, mixed>
      */
     public function broadcastWith(): array
@@ -54,16 +57,10 @@ class NodeUpdated implements ShouldBroadcast
                 'width' => (float) $this->node->width,
                 'height' => (float) $this->node->height,
                 'z_index' => $this->node->z_index,
-                'style' => $this->node->style,
-                'label_override' => $this->node->label_override,
-                'notes' => $this->node->notes,
-                'tags' => $this->node->tags,
-                'is_pinned' => $this->node->is_pinned,
-                'is_collapsed' => $this->node->is_collapsed,
             ],
             'user' => [
-                'record_id' => $this->user->record_id,
-                'username' => $this->user->username,
+                'record_id' => $this->user->getRecordId(),
+                'username' => $this->user->getUsername(),
             ],
             'timestamp' => now()->toISOString(),
         ];

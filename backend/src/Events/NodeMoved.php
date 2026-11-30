@@ -50,8 +50,8 @@ class NodeMoved implements ShouldBroadcast
             'y' => (float) $this->node->y,
             'z_index' => $this->node->z_index,
             'user' => [
-                'record_id' => $this->user->record_id,
-                'username' => $this->user->username,
+                'record_id' => $this->user->getRecordId(),
+                'username' => $this->user->getUsername(),
             ],
             'timestamp' => now()->toISOString(),
         ];

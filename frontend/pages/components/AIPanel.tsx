@@ -1,6 +1,7 @@
 import { useState, useCallback, useRef } from 'react';
 import { X, Sparkles, FileText, Network, Wand2, Upload, Loader2, ChevronDown, ChevronUp, AlertCircle, CheckCircle2, Lightbulb, Link2, Save, GitMerge } from 'lucide-react';
 import { useInvestigationsStore } from '@/modules/investigations/store';
+import { getErrorMessage } from '@/utils/errorUtils';
 import {
   summarizeNode,
   summarizeInvestigation,
@@ -82,7 +83,7 @@ export function AIPanel({ isOpen, onClose, onMindMapGenerated }: AIPanelProps) {
       const result = await summarizeNode(currentInvestigation.record_id, selectedNodeId);
       addResult('summary', result);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to summarize node');
+      setError(getErrorMessage(err, 'Failed to summarize node'));
     } finally {
       setOperation('idle');
     }
@@ -99,7 +100,7 @@ export function AIPanel({ isOpen, onClose, onMindMapGenerated }: AIPanelProps) {
       const result = await summarizeFile(currentInvestigation.record_id, file);
       addResult('summary', result);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to summarize file');
+      setError(getErrorMessage(err, 'Failed to summarize file'));
     } finally {
       setOperation('idle');
     }
@@ -116,7 +117,7 @@ export function AIPanel({ isOpen, onClose, onMindMapGenerated }: AIPanelProps) {
       const result = await summarizeInvestigation(currentInvestigation.record_id);
       addResult('investigation', result);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to summarize investigation');
+      setError(getErrorMessage(err, 'Failed to summarize investigation'));
     } finally {
       setOperation('idle');
     }
@@ -133,7 +134,7 @@ export function AIPanel({ isOpen, onClose, onMindMapGenerated }: AIPanelProps) {
       const result = await analyzeCorrelations(currentInvestigation.record_id);
       addResult('correlations', result);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to analyze correlations');
+      setError(getErrorMessage(err, 'Failed to analyze correlations'));
     } finally {
       setOperation('idle');
     }
@@ -166,7 +167,7 @@ export function AIPanel({ isOpen, onClose, onMindMapGenerated }: AIPanelProps) {
         await loadInvestigation(currentInvestigation.record_id);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to generate mind map');
+      setError(getErrorMessage(err, 'Failed to generate mind map'));
     } finally {
       setOperation('idle');
     }
@@ -175,10 +176,11 @@ export function AIPanel({ isOpen, onClose, onMindMapGenerated }: AIPanelProps) {
   const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>, action: 'summarize' | 'generate') => {
     const file = event.target.files?.[0];
     if (file) {
+      // both catch their own errors (shown in the panel's error banner)
       if (action === 'summarize') {
-        handleSummarizeFile(file);
+        void handleSummarizeFile(file);
       } else {
-        handleGenerateMindMap(file);
+        void handleGenerateMindMap(file);
       }
     }
     // Reset the input
@@ -208,7 +210,7 @@ export function AIPanel({ isOpen, onClose, onMindMapGenerated }: AIPanelProps) {
       <div className="p-4 border-b border-space-600 space-y-3">
         {/* Summarize Selected Node */}
         <button
-          onClick={handleSummarizeNode}
+          onClick={() => void handleSummarizeNode()}
           disabled={isLoading || !selectedNode}
           className="w-full flex items-center gap-3 px-4 py-2.5 rounded-lg bg-space-700 hover:bg-space-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors text-left"
         >
@@ -251,7 +253,7 @@ export function AIPanel({ isOpen, onClose, onMindMapGenerated }: AIPanelProps) {
 
         {/* Summarize Investigation */}
         <button
-          onClick={handleSummarizeInvestigation}
+          onClick={() => void handleSummarizeInvestigation()}
           disabled={isLoading || nodes.length === 0}
           className="w-full flex items-center gap-3 px-4 py-2.5 rounded-lg bg-space-700 hover:bg-space-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors text-left"
         >
@@ -270,7 +272,7 @@ export function AIPanel({ isOpen, onClose, onMindMapGenerated }: AIPanelProps) {
 
         {/* Analyze Correlations */}
         <button
-          onClick={handleAnalyzeCorrelations}
+          onClick={() => void handleAnalyzeCorrelations()}
           disabled={isLoading || nodes.length < 2}
           className="w-full flex items-center gap-3 px-4 py-2.5 rounded-lg bg-space-700 hover:bg-space-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors text-left"
         >

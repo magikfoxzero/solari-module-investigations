@@ -27,12 +27,12 @@ export const ZoomControls = memo(function ZoomControls() {
   const handleReset = () => {
     setZoom(1);
     setViewport({ x: 0, y: 0 });
-    saveCanvasState();
+    void saveCanvasState(); // catches its own errors
   };
 
   const handleFitToContent = () => {
     fitToContent();
-    saveCanvasState();
+    void saveCanvasState(); // catches its own errors
   };
 
   const zoomPercentage = Math.round(zoom * 100);

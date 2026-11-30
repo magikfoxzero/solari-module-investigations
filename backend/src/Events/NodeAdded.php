@@ -39,6 +39,10 @@ class NodeAdded implements ShouldBroadcast
     /**
      * Get the data to broadcast.
      *
+     * Ids and geometry only. Every canvas subscriber gets the same payload, but REST masks a
+     * node's notes, tags and label for viewers who can't access the linked entity
+     * (MetaAppBase::getVisibleNodesForUser); clients refetch the node over REST, which masks.
+     *
      * @return array<string, mixed>
      */
     public function broadcastWith(): array
@@ -54,16 +58,10 @@ class NodeAdded implements ShouldBroadcast
                 'width' => (float) $this->node->width,
                 'height' => (float) $this->node->height,
                 'z_index' => $this->node->z_index,
-                'style' => $this->node->style,
-                'label_override' => $this->node->label_override,
-                'notes' => $this->node->notes,
-                'tags' => $this->node->tags,
-                'is_pinned' => $this->node->is_pinned,
-                'is_collapsed' => $this->node->is_collapsed,
             ],
             'user' => [
-                'record_id' => $this->user->record_id,
-                'username' => $this->user->username,
+                'record_id' => $this->user->getRecordId(),
+                'username' => $this->user->getUsername(),
             ],
             'timestamp' => now()->toISOString(),
         ];

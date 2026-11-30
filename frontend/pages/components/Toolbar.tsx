@@ -98,7 +98,7 @@ export const Toolbar = memo(function Toolbar({ onAddEntity, onToggleTimeline, is
 
       {/* Auto Layout Button */}
       <button
-        onClick={() => applyLayout('force-directed')}
+        onClick={() => void applyLayout('force-directed')}
         className="p-2.5 rounded-lg bg-space-700 text-space-300 hover:bg-space-600 hover:text-space-100 transition-all duration-150"
         title="Auto Layout"
       >
@@ -149,7 +149,7 @@ export const Toolbar = memo(function Toolbar({ onAddEntity, onToggleTimeline, is
         <>
           <div className="h-px bg-space-600 my-1" />
           <button
-            onClick={() => deleteSelected()}
+            onClick={() => void deleteSelected()}
             className="p-2.5 rounded-lg bg-red-500/20 text-red-400 hover:bg-red-500/30 transition-all duration-150"
             title="Delete Selected"
           >

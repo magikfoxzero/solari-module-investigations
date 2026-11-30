@@ -10,6 +10,7 @@ use NewSolari\Investigations\Models\InvestigationConnection;
 use NewSolari\Investigations\Models\InvestigationNode;
 use NewSolari\Investigations\Services\SuggestionAnalysisService;
 use NewSolari\AIService\Services\ClaudeAIService;
+use NewSolari\AIService\Support\AIResults;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Mockery;
 use Tests\TestCase;
@@ -561,6 +562,42 @@ class SuggestionAnalysisServiceTest extends TestCase
         $this->assertEquals('works_at', $aiSuggestion['relationshipType']);
         $this->assertEquals('Works At', $aiSuggestion['relationshipLabel']);
         $this->assertEquals(0.75, $aiSuggestion['confidence']);
+    }
+
+    /**
+     * The AI service normalises the model's JSON (AIResults): a field the model left out comes
+     * back as '' or 0.0, never missing, so `$suggestion['type'] ?? 'associated_with'` and the
+     * other defaults never applied — the suggestion offered relationship type '' (2026-11-29,
+     * found by PHPStan: "offset always exists").
+     */
+    public function test_ai_results_missing_fields_get_the_defaults(): void
+    {
+        $this->mockAIService->shouldReceive('suggestMissingConnections')->once()->andReturn(
+            AIResults::connectionSuggestions(['suggestions' => [['fromId' => 'ai-def-node-1', 'toId' => 'ai-def-node-2']]])
+        );
+        $this->mockAIService->shouldReceive('detectSemanticDuplicates')->once()->andReturn(
+            AIResults::duplicates(['duplicates' => [['id1' => 'ai-def-node-1', 'id2' => 'ai-def-node-2']]])
+        );
+        $this->service = new SuggestionAnalysisService($this->plugin, $this->mockAIService);
+        foreach ([1 => ['person', 'Jane Roe'], 2 => ['entity', 'Roe Holdings']] as $i => [$type, $label]) {
+            InvestigationNode::create([
+                'record_id' => "ai-def-node-$i", 'investigation_id' => $this->investigation->record_id,
+                'entity_type' => $type, 'entity_id' => "ai-def-entity-$i", 'partition_id' => $this->partition->record_id,
+                'label_override' => $label, 'x' => 100 * $i, 'y' => 100,
+            ]);
+        }
+
+        $byType = collect($this->service->analyze($this->investigation, $this->user)['suggestions'])->keyBy('type');
+
+        $connection = $byType['ai_connection'];
+        $this->assertSame('associated_with', $connection['relationshipType']);
+        $this->assertSame('Associated With', $connection['relationshipLabel']);
+        $this->assertSame(0.7, $connection['confidence']);
+        $this->assertSame('AI suggests these entities may be connected', $connection['reason']);
+
+        $duplicate = $byType['semantic_duplicate'];
+        $this->assertSame(0.8, $duplicate['confidence']);
+        $this->assertSame('AI detected these entities may refer to the same thing', $duplicate['reason']);
     }
 
     /** @test */

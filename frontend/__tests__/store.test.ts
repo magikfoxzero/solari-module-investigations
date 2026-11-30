@@ -1,12 +1,15 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { useInvestigationsStore } from '../store';
-import type {
-  Investigation,
-  InvestigationNode,
-  InvestigationConnection,
-  InvestigationDrawing,
-  InvestigationStatistics,
-} from '../types';
+import type { InvestigationNode } from '../types';
+import {
+  makeConnection,
+  makeDrawing,
+  makeGraph,
+  makeInvestigation,
+  makeInvestigationStatistics,
+  makeNode,
+  makeTimeline,
+} from './fixtures';
 
 // Mock the investigations API
 vi.mock('@/modules/investigations/api', () => ({
@@ -36,84 +39,6 @@ vi.mock('@/modules/investigations/api', () => ({
 }));
 
 import * as investigationsApi from '@/modules/investigations/api';
-
-// Mock data factories
-const createMockInvestigation = (overrides: Partial<Investigation> = {}): Investigation => ({
-  record_id: 'inv-1',
-  partition_id: 'partition-1',
-  title: 'Test Investigation',
-  description: 'A test investigation',
-  status: 'open',
-  priority: 'medium',
-  case_number: 'CASE-001',
-  is_public: false,
-  canvas_state: null,
-  assigned_to: null,
-  due_date: null,
-  created_by: 'user-1',
-  created_at: '2024-01-01T00:00:00Z',
-  updated_at: '2024-01-01T00:00:00Z',
-  deleted_at: null,
-  nodes: [],
-  connections: [],
-  drawings: [],
-  ...overrides,
-});
-
-const createMockNode = (overrides: Partial<InvestigationNode> = {}): InvestigationNode => ({
-  record_id: 'node-1',
-  partition_id: 'partition-1',
-  investigation_id: 'inv-1',
-  entity_type: 'person',
-  entity_id: 'person-1',
-  x: 100,
-  y: 100,
-  width: 200,
-  height: 80,
-  z_index: 0,
-  settings: null,
-  created_at: '2024-01-01T00:00:00Z',
-  updated_at: '2024-01-01T00:00:00Z',
-  deleted_at: null,
-  ...overrides,
-});
-
-const createMockConnection = (overrides: Partial<InvestigationConnection> = {}): InvestigationConnection => ({
-  record_id: 'conn-1',
-  partition_id: 'partition-1',
-  investigation_id: 'inv-1',
-  from_node_id: 'node-1',
-  to_node_id: 'node-2',
-  from_anchor: 'right',
-  to_anchor: 'left',
-  label: null,
-  color: '#6366f1',
-  style: 'solid',
-  thickness: 2,
-  arrow_type: 'forward',
-  path_type: 'curved',
-  created_at: '2024-01-01T00:00:00Z',
-  updated_at: '2024-01-01T00:00:00Z',
-  deleted_at: null,
-  ...overrides,
-});
-
-const createMockDrawing = (overrides: Partial<InvestigationDrawing> = {}): InvestigationDrawing => ({
-  record_id: 'draw-1',
-  partition_id: 'partition-1',
-  investigation_id: 'inv-1',
-  tool: 'pencil',
-  points: [{ x: 0, y: 0 }, { x: 100, y: 100 }],
-  color: '#ef4444',
-  size: 4,
-  thickness: 4,
-  bounds: { left: 0, top: 0, right: 100, bottom: 100 },
-  z_index: 0,
-  created_at: '2024-01-01T00:00:00Z',
-  updated_at: '2024-01-01T00:00:00Z',
-  deleted_at: null,
-  ...overrides,
-});
 
 describe('investigationsStore', () => {
   beforeEach(() => {
@@ -160,7 +85,7 @@ describe('investigationsStore', () => {
 
   describe('loadInvestigations', () => {
     it('should load investigations successfully', async () => {
-      const mockInvestigations = [createMockInvestigation()];
+      const mockInvestigations = [makeInvestigation()];
       const mockPagination = { total: 1, per_page: 20, current_page: 1, last_page: 1, from: 1, to: 1 };
 
       vi.mocked(investigationsApi.listInvestigations).mockResolvedValue({
@@ -193,7 +118,7 @@ describe('investigationsStore', () => {
 
   describe('createInvestigation', () => {
     it('should create investigation and add to list', async () => {
-      const newInvestigation = createMockInvestigation({ record_id: 'inv-new' });
+      const newInvestigation = makeInvestigation({ record_id: 'inv-new' });
       vi.mocked(investigationsApi.createInvestigation).mockResolvedValue(newInvestigation);
 
       const { createInvestigation } = useInvestigationsStore.getState();
@@ -226,7 +151,7 @@ describe('investigationsStore', () => {
 
   describe('deleteInvestigation', () => {
     it('should remove investigation from list', async () => {
-      const investigation = createMockInvestigation();
+      const investigation = makeInvestigation();
       useInvestigationsStore.setState({ investigations: [investigation] });
 
       vi.mocked(investigationsApi.deleteInvestigation).mockResolvedValue(undefined);
@@ -245,10 +170,10 @@ describe('investigationsStore', () => {
 
   describe('loadInvestigation', () => {
     it('should load investigation with nodes and connections', async () => {
-      const mockNodes = [createMockNode()];
-      const mockConnections = [createMockConnection()];
-      const mockDrawings = [createMockDrawing()];
-      const investigation = createMockInvestigation({
+      const mockNodes = [makeNode()];
+      const mockConnections = [makeConnection()];
+      const mockDrawings = [makeDrawing()];
+      const investigation = makeInvestigation({
         nodes: mockNodes,
         connections: mockConnections,
         drawings: mockDrawings,
@@ -271,10 +196,10 @@ describe('investigationsStore', () => {
   describe('clearCurrentInvestigation', () => {
     it('should clear all canvas state', () => {
       useInvestigationsStore.setState({
-        currentInvestigation: createMockInvestigation(),
-        nodes: [createMockNode()],
-        connections: [createMockConnection()],
-        drawings: [createMockDrawing()],
+        currentInvestigation: makeInvestigation(),
+        nodes: [makeNode()],
+        connections: [makeConnection()],
+        drawings: [makeDrawing()],
         selectedNodeIds: new Set(['node-1']),
       });
 
@@ -322,8 +247,8 @@ describe('investigationsStore', () => {
     it('should adjust viewport to fit content', () => {
       useInvestigationsStore.setState({
         nodes: [
-          createMockNode({ x: 100, y: 100, width: 200, height: 80 }),
-          createMockNode({ x: 400, y: 300, width: 200, height: 80, record_id: 'node-2' }),
+          makeNode({ x: 100, y: 100, width: 200, height: 80 }),
+          makeNode({ x: 400, y: 300, width: 200, height: 80, record_id: 'node-2' }),
         ],
       });
 
@@ -425,8 +350,8 @@ describe('investigationsStore', () => {
     it('should select nodes within bounds', () => {
       useInvestigationsStore.setState({
         nodes: [
-          createMockNode({ x: 50, y: 50, width: 100, height: 50, record_id: 'node-1' }),
-          createMockNode({ x: 200, y: 200, width: 100, height: 50, record_id: 'node-2' }),
+          makeNode({ x: 50, y: 50, width: 100, height: 50, record_id: 'node-1' }),
+          makeNode({ x: 200, y: 200, width: 100, height: 50, record_id: 'node-2' }),
         ],
       });
 
@@ -463,8 +388,8 @@ describe('investigationsStore', () => {
 
   describe('addNode', () => {
     it('should add node to canvas', async () => {
-      const mockNode = createMockNode();
-      useInvestigationsStore.setState({ currentInvestigation: createMockInvestigation() });
+      const mockNode = makeNode();
+      useInvestigationsStore.setState({ currentInvestigation: makeInvestigation() });
       vi.mocked(investigationsApi.addNode).mockResolvedValue(mockNode);
 
       const { addNode } = useInvestigationsStore.getState();
@@ -497,12 +422,12 @@ describe('investigationsStore', () => {
 
   describe('deleteNode', () => {
     it('should remove node and its connections', async () => {
-      const node1 = createMockNode({ record_id: 'node-1' });
-      const node2 = createMockNode({ record_id: 'node-2' });
-      const connection = createMockConnection({ from_node_id: 'node-1', to_node_id: 'node-2' });
+      const node1 = makeNode({ record_id: 'node-1' });
+      const node2 = makeNode({ record_id: 'node-2' });
+      const connection = makeConnection({ from_node_id: 'node-1', to_node_id: 'node-2' });
 
       useInvestigationsStore.setState({
-        currentInvestigation: createMockInvestigation(),
+        currentInvestigation: makeInvestigation(),
         nodes: [node1, node2],
         connections: [connection],
       });
@@ -522,15 +447,15 @@ describe('investigationsStore', () => {
   describe('updateNodePosition', () => {
     it('should update node position locally', () => {
       useInvestigationsStore.setState({
-        nodes: [createMockNode({ x: 0, y: 0 })],
+        nodes: [makeNode({ x: 0, y: 0 })],
       });
 
       const { updateNodePosition } = useInvestigationsStore.getState();
       updateNodePosition('node-1', 200, 300);
 
-      const node = useInvestigationsStore.getState().nodes[0];
-      expect(node.x).toBe(200);
-      expect(node.y).toBe(300);
+      expect(useInvestigationsStore.getState().nodes).toEqual([
+        expect.objectContaining({ record_id: 'node-1', x: 200, y: 300 }),
+      ]);
     });
   });
 
@@ -563,9 +488,9 @@ describe('investigationsStore', () => {
 
   describe('createConnection', () => {
     it('should create connection with default styles', async () => {
-      const mockConnection = createMockConnection();
+      const mockConnection = makeConnection();
       useInvestigationsStore.setState({
-        currentInvestigation: createMockInvestigation(),
+        currentInvestigation: makeInvestigation(),
         connectFrom: { nodeId: 'node-1', anchor: 'right' },
       });
       vi.mocked(investigationsApi.createConnection).mockResolvedValue(mockConnection);
@@ -574,10 +499,21 @@ describe('investigationsStore', () => {
       const result = await createConnection({
         from_node_id: 'node-1',
         to_node_id: 'node-2',
-        from_anchor: 'right',
-        to_anchor: 'left',
+        from_side: 'right',
+        to_side: 'left',
       });
 
+      expect(investigationsApi.createConnection).toHaveBeenCalledWith('inv-1', {
+        from_node_id: 'node-1',
+        to_node_id: 'node-2',
+        from_side: 'right',
+        to_side: 'left',
+        style: 'solid',
+        color: '#6366f1',
+        thickness: 2,
+        arrow_type: 'forward',
+        path_type: 'curved',
+      });
       expect(result).toEqual(mockConnection);
       expect(useInvestigationsStore.getState().connections).toContainEqual(mockConnection);
       expect(useInvestigationsStore.getState().connectFrom).toBeNull();
@@ -590,8 +526,8 @@ describe('investigationsStore', () => {
 
   describe('addDrawing', () => {
     it('should add drawing to canvas', async () => {
-      const mockDrawing = createMockDrawing();
-      useInvestigationsStore.setState({ currentInvestigation: createMockInvestigation() });
+      const mockDrawing = makeDrawing();
+      useInvestigationsStore.setState({ currentInvestigation: makeInvestigation() });
       vi.mocked(investigationsApi.addDrawing).mockResolvedValue(mockDrawing);
 
       const { addDrawing } = useInvestigationsStore.getState();
@@ -614,7 +550,7 @@ describe('investigationsStore', () => {
 
   describe('handleNodeAdded', () => {
     it('should add node from WebSocket event', () => {
-      const node = createMockNode();
+      const node = makeNode();
 
       const { handleNodeAdded } = useInvestigationsStore.getState();
       handleNodeAdded(node, 'other-user');
@@ -623,7 +559,7 @@ describe('investigationsStore', () => {
     });
 
     it('should not duplicate existing node', () => {
-      const node = createMockNode();
+      const node = makeNode();
       useInvestigationsStore.setState({ nodes: [node] });
 
       const { handleNodeAdded } = useInvestigationsStore.getState();
@@ -635,15 +571,14 @@ describe('investigationsStore', () => {
 
   describe('handleNodeMoved', () => {
     it('should update node position from WebSocket event', () => {
-      useInvestigationsStore.setState({ nodes: [createMockNode()] });
+      useInvestigationsStore.setState({ nodes: [makeNode()] });
 
       const { handleNodeMoved } = useInvestigationsStore.getState();
       handleNodeMoved('node-1', 500, 600, 5, 'other-user');
 
-      const node = useInvestigationsStore.getState().nodes[0];
-      expect(node.x).toBe(500);
-      expect(node.y).toBe(600);
-      expect(node.z_index).toBe(5);
+      expect(useInvestigationsStore.getState().nodes).toEqual([
+        expect.objectContaining({ record_id: 'node-1', x: 500, y: 600, z_index: 5 }),
+      ]);
     });
   });
 
@@ -652,11 +587,9 @@ describe('investigationsStore', () => {
       const { handleUserJoined } = useInvestigationsStore.getState();
       handleUserJoined({ userId: 'user-2', username: 'TestUser' });
 
-      const users = useInvestigationsStore.getState().onlineUsers;
-      expect(users).toHaveLength(1);
-      expect(users[0].userId).toBe('user-2');
-      expect(users[0].username).toBe('TestUser');
-      expect(users[0].color).toBeDefined();
+      expect(useInvestigationsStore.getState().onlineUsers).toEqual([
+        { userId: 'user-2', username: 'TestUser', color: expect.any(String) },
+      ]);
     });
   });
 
@@ -689,12 +622,7 @@ describe('investigationsStore', () => {
 
   describe('loadStatistics', () => {
     it('should load statistics successfully', async () => {
-      const mockStats: InvestigationStatistics = {
-        total_investigations: 10,
-        by_status: { open: 5, closed: 3, archived: 2 },
-        by_priority: { high: 3, medium: 4, low: 3 },
-        recent_activity: [],
-      };
+      const mockStats = makeInvestigationStatistics();
 
       vi.mocked(investigationsApi.getInvestigationStats).mockResolvedValue(mockStats);
 
@@ -726,7 +654,7 @@ describe('investigationsStore', () => {
 
   describe('searchInvestigations', () => {
     it('should search investigations successfully', async () => {
-      const mockInvestigations = [createMockInvestigation()];
+      const mockInvestigations = [makeInvestigation()];
       const mockPagination = { total: 1, per_page: 20, current_page: 1, last_page: 1, from: 1, to: 1 };
 
       vi.mocked(investigationsApi.searchInvestigations).mockResolvedValue({
@@ -770,7 +698,7 @@ describe('investigationsStore', () => {
 
   describe('updateInvestigation', () => {
     it('should update investigation successfully', async () => {
-      const investigation = createMockInvestigation();
+      const investigation = makeInvestigation();
       const updatedInvestigation = { ...investigation, title: 'Updated Title' };
 
       useInvestigationsStore.setState({
@@ -784,7 +712,7 @@ describe('investigationsStore', () => {
       const result = await updateInvestigation('inv-1', { title: 'Updated Title' });
 
       expect(result?.title).toBe('Updated Title');
-      expect(useInvestigationsStore.getState().investigations[0].title).toBe('Updated Title');
+      expect(useInvestigationsStore.getState().investigations).toEqual([updatedInvestigation]);
       expect(useInvestigationsStore.getState().currentInvestigation?.title).toBe('Updated Title');
     });
 
@@ -810,15 +738,13 @@ describe('investigationsStore', () => {
 
   describe('loadGraph', () => {
     it('should load graph data successfully', async () => {
-      const mockNodes = [createMockNode()];
-      const mockConnections = [createMockConnection()];
-      const mockDrawings = [createMockDrawing()];
+      const mockNodes = [makeNode()];
+      const mockConnections = [makeConnection()];
+      const mockDrawings = [makeDrawing()];
 
-      vi.mocked(investigationsApi.getGraph).mockResolvedValue({
-        nodes: mockNodes,
-        connections: mockConnections,
-        drawings: mockDrawings,
-      });
+      vi.mocked(investigationsApi.getGraph).mockResolvedValue(
+        makeGraph({ nodes: mockNodes, connections: mockConnections, drawings: mockDrawings }),
+      );
 
       const { loadGraph } = useInvestigationsStore.getState();
       await loadGraph('inv-1');
@@ -837,11 +763,7 @@ describe('investigationsStore', () => {
         selectedDrawingIds: new Set(['draw-1']),
       });
 
-      vi.mocked(investigationsApi.getGraph).mockResolvedValue({
-        nodes: [],
-        connections: [],
-        drawings: [],
-      });
+      vi.mocked(investigationsApi.getGraph).mockResolvedValue(makeGraph());
 
       const { loadGraph } = useInvestigationsStore.getState();
       await loadGraph('inv-1');
@@ -864,10 +786,22 @@ describe('investigationsStore', () => {
 
   describe('loadTimeline', () => {
     it('should load timeline data successfully', async () => {
-      const mockTimeline = {
-        events: [{ date: '2024-01-01', items: [] }],
-        total: 1,
-      };
+      const mockTimeline = makeTimeline({
+        events: [
+          {
+            node_id: 'node-1',
+            entity_type: 'event',
+            entity_id: 'event-1',
+            date: '2024-01-01',
+            date_field: 'start_date',
+            label: 'Kick-off',
+            x: 100,
+            y: 100,
+          },
+        ],
+        count: 1,
+        date_range: { min: '2024-01-01', max: '2024-01-01', span_days: 0 },
+      });
 
       vi.mocked(investigationsApi.getTimeline).mockResolvedValue(mockTimeline);
 
@@ -893,14 +827,10 @@ describe('investigationsStore', () => {
   describe('refreshGraphData', () => {
     it('should refresh graph data when investigation is loaded', async () => {
       useInvestigationsStore.setState({
-        currentInvestigation: createMockInvestigation(),
+        currentInvestigation: makeInvestigation(),
       });
 
-      vi.mocked(investigationsApi.getGraph).mockResolvedValue({
-        nodes: [createMockNode()],
-        connections: [],
-        drawings: [],
-      });
+      vi.mocked(investigationsApi.getGraph).mockResolvedValue(makeGraph({ nodes: [makeNode()] }));
 
       const { refreshGraphData } = useInvestigationsStore.getState();
       await refreshGraphData();
@@ -918,7 +848,7 @@ describe('investigationsStore', () => {
     it('should throw error on failure', async () => {
       const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
       useInvestigationsStore.setState({
-        currentInvestigation: createMockInvestigation(),
+        currentInvestigation: makeInvestigation(),
       });
 
       vi.mocked(investigationsApi.getGraph).mockRejectedValue(new Error('Refresh failed'));
@@ -932,12 +862,12 @@ describe('investigationsStore', () => {
   describe('saveCanvasState', () => {
     it('should save canvas state when investigation is loaded', async () => {
       useInvestigationsStore.setState({
-        currentInvestigation: createMockInvestigation(),
+        currentInvestigation: makeInvestigation(),
         viewport: { x: 100, y: 200 },
         zoom: 1.5,
       });
 
-      vi.mocked(investigationsApi.updateCanvasState).mockResolvedValue(undefined);
+      vi.mocked(investigationsApi.updateCanvasState).mockResolvedValue({ zoom: 1.5, panX: 100, panY: 200 });
 
       const { saveCanvasState } = useInvestigationsStore.getState();
       await saveCanvasState();
@@ -959,7 +889,7 @@ describe('investigationsStore', () => {
     it('should handle error silently', async () => {
       const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
       useInvestigationsStore.setState({
-        currentInvestigation: createMockInvestigation(),
+        currentInvestigation: makeInvestigation(),
       });
 
       vi.mocked(investigationsApi.updateCanvasState).mockRejectedValue(new Error('Failed'));
@@ -974,11 +904,11 @@ describe('investigationsStore', () => {
 
   describe('applyLayout', () => {
     it('should apply layout and update node positions', async () => {
-      const node1 = createMockNode({ record_id: 'node-1', x: 0, y: 0 });
-      const node2 = createMockNode({ record_id: 'node-2', x: 0, y: 0 });
+      const node1 = makeNode({ record_id: 'node-1', x: 0, y: 0 });
+      const node2 = makeNode({ record_id: 'node-2', x: 0, y: 0 });
 
       useInvestigationsStore.setState({
-        currentInvestigation: createMockInvestigation(),
+        currentInvestigation: makeInvestigation(),
         nodes: [node1, node2],
       });
 
@@ -987,10 +917,12 @@ describe('investigationsStore', () => {
           'node-1': { x: 100, y: 100 },
           'node-2': { x: 200, y: 200 },
         },
+        layout_type: 'force-directed',
+        node_count: 2,
       });
 
       const { applyLayout } = useInvestigationsStore.getState();
-      await applyLayout('force');
+      await applyLayout('force-directed');
 
       const state = useInvestigationsStore.getState();
       expect(state.nodes.find(n => n.record_id === 'node-1')?.x).toBe(100);
@@ -999,20 +931,20 @@ describe('investigationsStore', () => {
 
     it('should handle invalid layout response', async () => {
       useInvestigationsStore.setState({
-        currentInvestigation: createMockInvestigation(),
+        currentInvestigation: makeInvestigation(),
       });
 
       vi.mocked(investigationsApi.applyLayout).mockResolvedValue(null as unknown as Awaited<ReturnType<typeof investigationsApi.applyLayout>>);
 
       const { applyLayout } = useInvestigationsStore.getState();
-      await applyLayout('force');
+      await applyLayout('force-directed');
 
       expect(useInvestigationsStore.getState().error).toBe('Invalid layout response from server');
     });
 
     it('should do nothing when no investigation is loaded', async () => {
       const { applyLayout } = useInvestigationsStore.getState();
-      await applyLayout('force');
+      await applyLayout('force-directed');
 
       expect(investigationsApi.applyLayout).not.toHaveBeenCalled();
     });
@@ -1156,12 +1088,12 @@ describe('investigationsStore', () => {
 
   describe('deleteSelected', () => {
     it('should delete all selected items', async () => {
-      const node = createMockNode();
-      const connection = createMockConnection();
-      const drawing = createMockDrawing();
+      const node = makeNode();
+      const connection = makeConnection();
+      const drawing = makeDrawing();
 
       useInvestigationsStore.setState({
-        currentInvestigation: createMockInvestigation(),
+        currentInvestigation: makeInvestigation(),
         nodes: [node],
         connections: [connection],
         drawings: [drawing],
@@ -1193,26 +1125,25 @@ describe('investigationsStore', () => {
 
   describe('updateNode', () => {
     it('should update node with optimistic update', async () => {
-      const node = createMockNode();
+      const node = makeNode();
       useInvestigationsStore.setState({
-        currentInvestigation: createMockInvestigation(),
+        currentInvestigation: makeInvestigation(),
         nodes: [node],
       });
 
-      vi.mocked(investigationsApi.updateNode).mockResolvedValue(undefined);
+      vi.mocked(investigationsApi.updateNode).mockResolvedValue({ ...node, x: 500, y: 600 });
 
       const { updateNode } = useInvestigationsStore.getState();
       await updateNode('node-1', { x: 500, y: 600 });
 
       const state = useInvestigationsStore.getState();
-      expect(state.nodes[0].x).toBe(500);
-      expect(state.nodes[0].y).toBe(600);
+      expect(state.nodes).toEqual([{ ...node, x: 500, y: 600 }]);
     });
 
     it('should rollback on error', async () => {
-      const node = createMockNode({ x: 100, y: 100 });
+      const node = makeNode({ x: 100, y: 100 });
       useInvestigationsStore.setState({
-        currentInvestigation: createMockInvestigation(),
+        currentInvestigation: makeInvestigation(),
         nodes: [node],
       });
 
@@ -1222,8 +1153,7 @@ describe('investigationsStore', () => {
       await updateNode('node-1', { x: 500, y: 600 });
 
       const state = useInvestigationsStore.getState();
-      expect(state.nodes[0].x).toBe(100);
-      expect(state.nodes[0].y).toBe(100);
+      expect(state.nodes).toEqual([node]);
     });
 
     it('should do nothing when no investigation is loaded', async () => {
@@ -1237,45 +1167,45 @@ describe('investigationsStore', () => {
   describe('updateNodePosition bounds', () => {
     it('should clamp positions to bounds', () => {
       useInvestigationsStore.setState({
-        nodes: [createMockNode()],
+        nodes: [makeNode()],
       });
 
       const { updateNodePosition } = useInvestigationsStore.getState();
 
       // Test exceeding max bounds
       updateNodePosition('node-1', 20000, 20000);
-      let node = useInvestigationsStore.getState().nodes[0];
-      expect(node.x).toBe(10000);
-      expect(node.y).toBe(10000);
+      expect(useInvestigationsStore.getState().nodes).toEqual([
+        expect.objectContaining({ x: 10000, y: 10000 }),
+      ]);
 
       // Test exceeding min bounds
       updateNodePosition('node-1', -20000, -20000);
-      node = useInvestigationsStore.getState().nodes[0];
-      expect(node.x).toBe(-10000);
-      expect(node.y).toBe(-10000);
+      expect(useInvestigationsStore.getState().nodes).toEqual([
+        expect.objectContaining({ x: -10000, y: -10000 }),
+      ]);
     });
 
     it('should handle NaN positions', () => {
       useInvestigationsStore.setState({
-        nodes: [createMockNode()],
+        nodes: [makeNode()],
       });
 
       const { updateNodePosition } = useInvestigationsStore.getState();
       updateNodePosition('node-1', NaN, NaN);
 
-      const node = useInvestigationsStore.getState().nodes[0];
-      expect(node.x).toBe(0);
-      expect(node.y).toBe(0);
+      expect(useInvestigationsStore.getState().nodes).toEqual([
+        expect.objectContaining({ x: 0, y: 0 }),
+      ]);
     });
   });
 
   describe('bulkAddNodes', () => {
     it('should bulk add nodes successfully', async () => {
       useInvestigationsStore.setState({
-        currentInvestigation: createMockInvestigation(),
+        currentInvestigation: makeInvestigation(),
       });
 
-      const newNodes = [createMockNode(), createMockNode({ record_id: 'node-2' })];
+      const newNodes = [makeNode(), makeNode({ record_id: 'node-2' })];
       vi.mocked(investigationsApi.bulkAddNodes).mockResolvedValue({
         nodes: newNodes,
         added: 2,
@@ -1302,7 +1232,7 @@ describe('investigationsStore', () => {
 
     it('should handle bulk add error', async () => {
       useInvestigationsStore.setState({
-        currentInvestigation: createMockInvestigation(),
+        currentInvestigation: makeInvestigation(),
       });
 
       vi.mocked(investigationsApi.bulkAddNodes).mockRejectedValue(new Error('Bulk add failed'));
@@ -1317,24 +1247,24 @@ describe('investigationsStore', () => {
 
   describe('updateConnection', () => {
     it('should update connection with optimistic update', async () => {
-      const connection = createMockConnection();
+      const connection = makeConnection();
       useInvestigationsStore.setState({
-        currentInvestigation: createMockInvestigation(),
+        currentInvestigation: makeInvestigation(),
         connections: [connection],
       });
 
-      vi.mocked(investigationsApi.updateConnection).mockResolvedValue(undefined);
+      vi.mocked(investigationsApi.updateConnection).mockResolvedValue({ ...connection, color: '#ff0000' });
 
       const { updateConnection } = useInvestigationsStore.getState();
       await updateConnection('conn-1', { color: '#ff0000' });
 
-      expect(useInvestigationsStore.getState().connections[0].color).toBe('#ff0000');
+      expect(useInvestigationsStore.getState().connections).toEqual([{ ...connection, color: '#ff0000' }]);
     });
 
     it('should rollback on error', async () => {
-      const connection = createMockConnection({ color: '#000000' });
+      const connection = makeConnection({ color: '#000000' });
       useInvestigationsStore.setState({
-        currentInvestigation: createMockInvestigation(),
+        currentInvestigation: makeInvestigation(),
         connections: [connection],
       });
 
@@ -1343,15 +1273,15 @@ describe('investigationsStore', () => {
       const { updateConnection } = useInvestigationsStore.getState();
       await updateConnection('conn-1', { color: '#ff0000' });
 
-      expect(useInvestigationsStore.getState().connections[0].color).toBe('#000000');
+      expect(useInvestigationsStore.getState().connections).toEqual([connection]);
     });
   });
 
   describe('deleteConnection', () => {
     it('should delete connection with optimistic update', async () => {
-      const connection = createMockConnection();
+      const connection = makeConnection();
       useInvestigationsStore.setState({
-        currentInvestigation: createMockInvestigation(),
+        currentInvestigation: makeInvestigation(),
         connections: [connection],
         selectedConnectionId: 'conn-1',
       });
@@ -1367,9 +1297,9 @@ describe('investigationsStore', () => {
     });
 
     it('should rollback on error', async () => {
-      const connection = createMockConnection();
+      const connection = makeConnection();
       useInvestigationsStore.setState({
-        currentInvestigation: createMockInvestigation(),
+        currentInvestigation: makeInvestigation(),
         connections: [connection],
         selectedConnectionId: 'conn-1',
       });
@@ -1387,24 +1317,24 @@ describe('investigationsStore', () => {
 
   describe('updateDrawing', () => {
     it('should update drawing with optimistic update', async () => {
-      const drawing = createMockDrawing();
+      const drawing = makeDrawing();
       useInvestigationsStore.setState({
-        currentInvestigation: createMockInvestigation(),
+        currentInvestigation: makeInvestigation(),
         drawings: [drawing],
       });
 
-      vi.mocked(investigationsApi.updateDrawing).mockResolvedValue(undefined);
+      vi.mocked(investigationsApi.updateDrawing).mockResolvedValue({ ...drawing, color: '#00ff00' });
 
       const { updateDrawing } = useInvestigationsStore.getState();
       await updateDrawing('draw-1', { color: '#00ff00' });
 
-      expect(useInvestigationsStore.getState().drawings[0].color).toBe('#00ff00');
+      expect(useInvestigationsStore.getState().drawings).toEqual([{ ...drawing, color: '#00ff00' }]);
     });
 
     it('should rollback on error', async () => {
-      const drawing = createMockDrawing({ color: '#ff0000' });
+      const drawing = makeDrawing({ color: '#ff0000' });
       useInvestigationsStore.setState({
-        currentInvestigation: createMockInvestigation(),
+        currentInvestigation: makeInvestigation(),
         drawings: [drawing],
       });
 
@@ -1413,15 +1343,15 @@ describe('investigationsStore', () => {
       const { updateDrawing } = useInvestigationsStore.getState();
       await updateDrawing('draw-1', { color: '#00ff00' });
 
-      expect(useInvestigationsStore.getState().drawings[0].color).toBe('#ff0000');
+      expect(useInvestigationsStore.getState().drawings).toEqual([drawing]);
     });
   });
 
   describe('deleteDrawing', () => {
     it('should delete drawing with optimistic update', async () => {
-      const drawing = createMockDrawing();
+      const drawing = makeDrawing();
       useInvestigationsStore.setState({
-        currentInvestigation: createMockInvestigation(),
+        currentInvestigation: makeInvestigation(),
         drawings: [drawing],
         selectedDrawingIds: new Set(['draw-1']),
       });
@@ -1437,9 +1367,9 @@ describe('investigationsStore', () => {
     });
 
     it('should rollback on error', async () => {
-      const drawing = createMockDrawing();
+      const drawing = makeDrawing();
       useInvestigationsStore.setState({
-        currentInvestigation: createMockInvestigation(),
+        currentInvestigation: makeInvestigation(),
         drawings: [drawing],
         selectedDrawingIds: new Set(['draw-1']),
       });
@@ -1457,28 +1387,32 @@ describe('investigationsStore', () => {
 
   describe('batchSaveDrawings', () => {
     it('should batch save drawings successfully', async () => {
-      const existingDrawing = createMockDrawing({ record_id: 'draw-existing' });
-      const updatedDrawing = createMockDrawing({ record_id: 'draw-1', color: '#00ff00' });
+      const existingDrawing = makeDrawing({ record_id: 'draw-existing' });
+      const updatedDrawing = makeDrawing({ record_id: 'draw-1', color: '#00ff00' });
 
       useInvestigationsStore.setState({
-        currentInvestigation: createMockInvestigation(),
+        currentInvestigation: makeInvestigation(),
         drawings: [existingDrawing],
       });
 
       vi.mocked(investigationsApi.batchUpdateDrawings).mockResolvedValue({
         drawings: [updatedDrawing],
+        created: 0,
+        updated: 1,
       });
 
       const { batchSaveDrawings } = useInvestigationsStore.getState();
-      await batchSaveDrawings([{ record_id: 'draw-1', color: '#00ff00' }]);
+      await batchSaveDrawings([
+        { record_id: 'draw-1', tool: updatedDrawing.tool, points: updatedDrawing.points, color: '#00ff00' },
+      ]);
 
       const state = useInvestigationsStore.getState();
-      expect(state.drawings).toContainEqual(expect.objectContaining({ record_id: 'draw-1' }));
+      expect(state.drawings).toEqual([existingDrawing, updatedDrawing]);
     });
 
     it('should handle batch save error', async () => {
       useInvestigationsStore.setState({
-        currentInvestigation: createMockInvestigation(),
+        currentInvestigation: makeInvestigation(),
       });
 
       vi.mocked(investigationsApi.batchUpdateDrawings).mockRejectedValue(new Error('Batch failed'));
@@ -1492,7 +1426,7 @@ describe('investigationsStore', () => {
 
   describe('WebSocket connection handlers', () => {
     it('handleConnectionAdded should add connection', () => {
-      const connection = createMockConnection();
+      const connection = makeConnection();
 
       const { handleConnectionAdded } = useInvestigationsStore.getState();
       handleConnectionAdded(connection, 'other-user');
@@ -1501,7 +1435,7 @@ describe('investigationsStore', () => {
     });
 
     it('handleConnectionAdded should not duplicate existing connection', () => {
-      const connection = createMockConnection();
+      const connection = makeConnection();
       useInvestigationsStore.setState({ connections: [connection] });
 
       const { handleConnectionAdded } = useInvestigationsStore.getState();
@@ -1511,18 +1445,18 @@ describe('investigationsStore', () => {
     });
 
     it('handleConnectionUpdated should update connection', () => {
-      const connection = createMockConnection({ color: '#000000' });
+      const connection = makeConnection({ color: '#000000' });
       useInvestigationsStore.setState({ connections: [connection] });
 
       const updatedConnection = { ...connection, color: '#ff0000' };
       const { handleConnectionUpdated } = useInvestigationsStore.getState();
       handleConnectionUpdated(updatedConnection, 'other-user');
 
-      expect(useInvestigationsStore.getState().connections[0].color).toBe('#ff0000');
+      expect(useInvestigationsStore.getState().connections).toEqual([updatedConnection]);
     });
 
     it('handleConnectionRemoved should remove connection', () => {
-      const connection = createMockConnection();
+      const connection = makeConnection();
       useInvestigationsStore.setState({
         connections: [connection],
         selectedConnectionId: 'conn-1',
@@ -1539,7 +1473,7 @@ describe('investigationsStore', () => {
 
   describe('WebSocket drawing handlers', () => {
     it('handleDrawingAdded should add drawing', () => {
-      const drawing = createMockDrawing();
+      const drawing = makeDrawing();
 
       const { handleDrawingAdded } = useInvestigationsStore.getState();
       handleDrawingAdded(drawing, 'other-user');
@@ -1548,7 +1482,7 @@ describe('investigationsStore', () => {
     });
 
     it('handleDrawingAdded should not duplicate existing drawing', () => {
-      const drawing = createMockDrawing();
+      const drawing = makeDrawing();
       useInvestigationsStore.setState({ drawings: [drawing] });
 
       const { handleDrawingAdded } = useInvestigationsStore.getState();
@@ -1558,18 +1492,18 @@ describe('investigationsStore', () => {
     });
 
     it('handleDrawingUpdated should update drawing', () => {
-      const drawing = createMockDrawing({ color: '#000000' });
+      const drawing = makeDrawing({ color: '#000000' });
       useInvestigationsStore.setState({ drawings: [drawing] });
 
       const updatedDrawing = { ...drawing, color: '#ff0000' };
       const { handleDrawingUpdated } = useInvestigationsStore.getState();
       handleDrawingUpdated(updatedDrawing, 'other-user');
 
-      expect(useInvestigationsStore.getState().drawings[0].color).toBe('#ff0000');
+      expect(useInvestigationsStore.getState().drawings).toEqual([updatedDrawing]);
     });
 
     it('handleDrawingRemoved should remove drawing', () => {
-      const drawing = createMockDrawing();
+      const drawing = makeDrawing();
       useInvestigationsStore.setState({
         drawings: [drawing],
         selectedDrawingIds: new Set(['draw-1']),
@@ -1586,24 +1520,22 @@ describe('investigationsStore', () => {
 
   describe('handleNodeUpdated', () => {
     it('should update node from WebSocket event', () => {
-      const node = createMockNode();
+      const node = makeNode();
       useInvestigationsStore.setState({ nodes: [node] });
 
       const updatedNode = { ...node, x: 500, y: 600 };
       const { handleNodeUpdated } = useInvestigationsStore.getState();
       handleNodeUpdated(updatedNode, 'other-user');
 
-      const stateNode = useInvestigationsStore.getState().nodes[0];
-      expect(stateNode.x).toBe(500);
-      expect(stateNode.y).toBe(600);
+      expect(useInvestigationsStore.getState().nodes).toEqual([updatedNode]);
     });
   });
 
   describe('handleNodeRemoved', () => {
     it('should remove node and its connections', () => {
-      const node1 = createMockNode({ record_id: 'node-1' });
-      const node2 = createMockNode({ record_id: 'node-2' });
-      const connection = createMockConnection({ from_node_id: 'node-1', to_node_id: 'node-2' });
+      const node1 = makeNode({ record_id: 'node-1' });
+      const node2 = makeNode({ record_id: 'node-2' });
+      const connection = makeConnection({ from_node_id: 'node-1', to_node_id: 'node-2' });
 
       useInvestigationsStore.setState({
         nodes: [node1, node2],
@@ -1634,10 +1566,10 @@ describe('investigationsStore', () => {
 
   describe('loadInvestigation with visible_nodes', () => {
     it('should unwrap visible_nodes format', async () => {
-      const investigation = createMockInvestigation({
+      const investigation = makeInvestigation({
         visible_nodes: [
           {
-            node: createMockNode({ record_id: 'node-1' }),
+            node: makeNode({ record_id: 'node-1' }),
             can_access: true,
             display_mode: 'full',
           },
@@ -1649,15 +1581,14 @@ describe('investigationsStore', () => {
       const { loadInvestigation } = useInvestigationsStore.getState();
       await loadInvestigation('inv-1');
 
-      const state = useInvestigationsStore.getState();
-      expect(state.nodes).toHaveLength(1);
-      expect(state.nodes[0].record_id).toBe('node-1');
-      expect((state.nodes[0] as unknown as Record<string, unknown>).can_access).toBe(true);
+      expect(useInvestigationsStore.getState().nodes).toEqual([
+        expect.objectContaining({ record_id: 'node-1', can_access: true, display_mode: 'full' }),
+      ]);
     });
 
     it('should handle flat node format in visible_nodes', async () => {
-      const flatNode = createMockNode({ record_id: 'node-1' });
-      const investigation = createMockInvestigation({
+      const flatNode = makeNode({ record_id: 'node-1' });
+      const investigation = makeInvestigation({
         visible_nodes: [flatNode],
       });
 
@@ -1666,19 +1597,19 @@ describe('investigationsStore', () => {
       const { loadInvestigation } = useInvestigationsStore.getState();
       await loadInvestigation('inv-1');
 
-      expect(useInvestigationsStore.getState().nodes[0].record_id).toBe('node-1');
+      expect(useInvestigationsStore.getState().nodes).toEqual([flatNode]);
     });
   });
 
   describe('createConnection duplicate prevention', () => {
     it('should prevent duplicate connections', async () => {
-      const existingConnection = createMockConnection({
+      const existingConnection = makeConnection({
         from_node_id: 'node-1',
         to_node_id: 'node-2',
       });
 
       useInvestigationsStore.setState({
-        currentInvestigation: createMockInvestigation(),
+        currentInvestigation: makeInvestigation(),
         connections: [existingConnection],
       });
 
@@ -1686,8 +1617,8 @@ describe('investigationsStore', () => {
       const result = await createConnection({
         from_node_id: 'node-1',
         to_node_id: 'node-2',
-        from_anchor: 'right',
-        to_anchor: 'left',
+        from_side: 'right',
+        to_side: 'left',
       });
 
       expect(result).toBeNull();
@@ -1695,13 +1626,13 @@ describe('investigationsStore', () => {
     });
 
     it('should prevent reverse duplicate connections', async () => {
-      const existingConnection = createMockConnection({
+      const existingConnection = makeConnection({
         from_node_id: 'node-1',
         to_node_id: 'node-2',
       });
 
       useInvestigationsStore.setState({
-        currentInvestigation: createMockInvestigation(),
+        currentInvestigation: makeInvestigation(),
         connections: [existingConnection],
       });
 
@@ -1709,8 +1640,8 @@ describe('investigationsStore', () => {
       const result = await createConnection({
         from_node_id: 'node-2',
         to_node_id: 'node-1',
-        from_anchor: 'left',
-        to_anchor: 'right',
+        from_side: 'left',
+        to_side: 'right',
       });
 
       expect(result).toBeNull();
@@ -1734,8 +1665,8 @@ describe('investigationsStore', () => {
       useInvestigationsStore.setState({
         nodes: [],
         drawings: [
-          createMockDrawing({
-            bounds: { left: 0, top: 0, right: 500, bottom: 500 },
+          makeDrawing({
+            bounds: { left: 0, top: 0, right: 500, bottom: 500, width: 500, height: 500 },
           }),
         ],
       });
@@ -1753,11 +1684,11 @@ describe('investigationsStore', () => {
       useInvestigationsStore.setState({
         nodes: [],
         drawings: [
-          createMockDrawing({
+          makeDrawing({
             record_id: 'draw-1',
             points: [{ x: 50, y: 50 }, { x: 100, y: 100 }],
           }),
-          createMockDrawing({
+          makeDrawing({
             record_id: 'draw-2',
             points: [{ x: 300, y: 300 }, { x: 400, y: 400 }],
           }),
@@ -1776,7 +1707,7 @@ describe('investigationsStore', () => {
       useInvestigationsStore.setState({
         nodes: [],
         drawings: [
-          createMockDrawing({
+          makeDrawing({
             record_id: 'draw-1',
             points: [],
           }),

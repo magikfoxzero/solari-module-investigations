@@ -40,32 +40,21 @@ class ConnectionAdded implements ShouldBroadcast
     /**
      * Get the data to broadcast.
      *
+     * Ids and geometry only, as NodeAdded (ConnectionBroadcast::geometry()): every canvas
+     * subscriber gets the same payload, but REST leaves out what was written about the
+     * relationship (type, label, sentiment, weight, notes) when an end is a node the viewer may
+     * not read (InvestigationsController::maskedCanvas()). This sent all of it to every member
+     * of the channel (2026-11-29); clients refetch the canvas over REST, which masks.
+     *
      * @return array<string, mixed>
      */
     public function broadcastWith(): array
     {
         return [
-            'connection' => [
-                'record_id' => $this->investigationConnection->record_id,
-                'investigation_id' => $this->investigationConnection->investigation_id,
-                'from_node_id' => $this->investigationConnection->from_node_id,
-                'to_node_id' => $this->investigationConnection->to_node_id,
-                'from_side' => $this->investigationConnection->from_side,
-                'to_side' => $this->investigationConnection->to_side,
-                'style' => $this->investigationConnection->style,
-                'path_type' => $this->investigationConnection->path_type,
-                'color' => $this->investigationConnection->color,
-                'thickness' => (float) $this->investigationConnection->thickness,
-                'arrow_type' => $this->investigationConnection->arrow_type,
-                'relationship_type' => $this->investigationConnection->relationship_type,
-                'relationship_label' => $this->investigationConnection->relationship_label,
-                'sentiment' => $this->investigationConnection->sentiment,
-                'weight' => $this->investigationConnection->weight,
-                'notes' => $this->investigationConnection->notes,
-            ],
+            'connection' => ConnectionBroadcast::geometry($this->investigationConnection),
             'user' => [
-                'record_id' => $this->user->record_id,
-                'username' => $this->user->username,
+                'record_id' => $this->user->getRecordId(),
+                'username' => $this->user->getUsername(),
             ],
             'timestamp' => now()->toISOString(),
         ];

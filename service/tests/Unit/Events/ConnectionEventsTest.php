@@ -126,9 +126,34 @@ class ConnectionEventsTest extends TestCase
         $this->assertEquals('#3b82f6', $conn['color']);
         $this->assertEquals(2.0, $conn['thickness']);
         $this->assertEquals('forward', $conn['arrow_type']);
-        $this->assertEquals('located_at', $conn['relationship_type']);
+        $this->assertArrayNotHasKey('relationship_type', $conn, 'details come from REST, masked per viewer');
 
         $this->assertEquals($this->user->record_id, $data['user']['record_id']);
+    }
+
+    /**
+     * The canvas channel is the same for every member, but REST leaves out what was written
+     * about a relationship when an end is a node the viewer may not read
+     * (InvestigationsController::maskedCanvas()): connection.added / connection.updated sent it
+     * all to every subscriber (2026-11-29). They carry ids and geometry only, as the node
+     * events do; clients refetch.
+     */
+    public function test_connection_events_carry_ids_and_geometry_only(): void
+    {
+        $this->connection->forceFill([
+            'relationship_label' => 'Paid off', 'sentiment' => InvestigationConnection::SENTIMENT_NEGATIVE,
+            'weight' => 9, 'notes' => 'Informant says so',
+        ])->save();
+        $geometry = ['record_id', 'investigation_id', 'from_node_id', 'to_node_id', 'from_side', 'to_side',
+            'style', 'path_type', 'color', 'thickness', 'arrow_type'];
+
+        foreach ([new ConnectionAdded($this->connection, $this->user), new ConnectionUpdated($this->connection, $this->user)] as $event) {
+            $data = $event->broadcastWith();
+            $this->assertSame($geometry, array_keys($data['connection']), $event->broadcastAs());
+            foreach (['located_at', 'Paid off', 'negative', 'Informant says so'] as $detail) {
+                $this->assertStringNotContainsString($detail, json_encode($data), $event->broadcastAs());
+            }
+        }
     }
 
     /** @test */
@@ -161,7 +186,7 @@ class ConnectionEventsTest extends TestCase
 
         $this->assertEquals('dashed', $data['connection']['style']);
         $this->assertEquals('#ef4444', $data['connection']['color']);
-        $this->assertEquals('Custom relationship', $data['connection']['relationship_label']);
+        $this->assertArrayNotHasKey('relationship_label', $data['connection']);
     }
 
     /** @test */
@@ -200,7 +225,7 @@ class ConnectionEventsTest extends TestCase
     }
 
     /** @test */
-    public function connection_added_event_includes_all_connection_properties()
+    public function connection_added_event_includes_its_geometry_but_no_relationship_details()
     {
         $connection = InvestigationConnection::create([
             'investigation_id' => $this->investigation->record_id,
@@ -232,10 +257,8 @@ class ConnectionEventsTest extends TestCase
         $this->assertEquals('#22c55e', $conn['color']);
         $this->assertEquals(3.0, $conn['thickness']);
         $this->assertEquals('both', $conn['arrow_type']);
-        $this->assertEquals('suspects', $conn['relationship_type']);
-        $this->assertEquals('Primary suspect', $conn['relationship_label']);
-        $this->assertEquals('negative', $conn['sentiment']);
-        $this->assertEquals(8, $conn['weight']);
-        $this->assertEquals('High confidence connection', $conn['notes']);
+        foreach (['relationship_type', 'relationship_label', 'sentiment', 'weight', 'notes'] as $detail) {
+            $this->assertArrayNotHasKey($detail, $conn);
+        }
     }
 }

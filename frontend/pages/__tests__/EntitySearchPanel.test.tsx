@@ -2,7 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { EntitySearchPanel } from '../components/EntitySearchPanel';
 import { useInvestigationsStore } from '@/modules/investigations/store';
-import type { Investigation, InvestigationNode } from '@/modules/investigations/types';
+import type { InvestigationNode } from '@/modules/investigations/types';
+import { makeInvestigation, makeNode } from '../../__tests__/fixtures';
 
 // Mock the investigations store
 vi.mock('@/modules/investigations/store', () => ({
@@ -26,26 +27,7 @@ vi.mock('@/api/client', () => ({
 
 describe('EntitySearchPanel', () => {
   const mockAddNode = vi.fn();
-  const mockInvestigation: Investigation = {
-    record_id: 'inv-1',
-    partition_id: 'partition-1',
-    title: 'Test Investigation',
-    description: 'A test investigation',
-    status: 'open',
-    priority: 'medium',
-    case_number: 'CASE-001',
-    is_public: false,
-    canvas_state: null,
-    assigned_to: null,
-    due_date: null,
-    created_by: 'user-1',
-    created_at: '2024-01-01T00:00:00Z',
-    updated_at: '2024-01-01T00:00:00Z',
-    deleted_at: null,
-    nodes: [],
-    connections: [],
-    drawings: [],
-  };
+  const mockInvestigation = makeInvestigation();
 
   const mockNodes: InvestigationNode[] = [];
 
@@ -192,22 +174,7 @@ describe('EntitySearchPanel', () => {
   });
 
   it('correctly tracks existing entities on canvas', () => {
-    const existingNode: InvestigationNode = {
-      record_id: 'node-1',
-      partition_id: 'partition-1',
-      investigation_id: 'inv-1',
-      entity_type: 'person',
-      entity_id: 'person-1',
-      x: 100,
-      y: 100,
-      width: 200,
-      height: 80,
-      z_index: 0,
-      settings: null,
-      created_at: '2024-01-01T00:00:00Z',
-      updated_at: '2024-01-01T00:00:00Z',
-      deleted_at: null,
-    };
+    const existingNode = makeNode();
 
     vi.mocked(useInvestigationsStore).mockReturnValue({
       nodes: [existingNode],

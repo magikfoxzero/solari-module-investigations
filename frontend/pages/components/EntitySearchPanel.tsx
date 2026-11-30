@@ -300,8 +300,8 @@ export function EntitySearchPanel({ isOpen, onClose }: EntitySearchPanelProps) {
       }
     }
 
-    // Refresh search results using refs for latest values
-    searchEntities(searchTermRef.current, selectedTypeRef.current);
+    // Refresh search results using refs for latest values (searchEntities catches its own errors)
+    void searchEntities(searchTermRef.current, selectedTypeRef.current);
   }, [activeModal, addCreatedEntityToCanvas, searchEntities]);
 
   // For PersonFormModal which uses onSave pattern
@@ -314,7 +314,7 @@ export function EntitySearchPanel({ isOpen, onClose }: EntitySearchPanelProps) {
         entity_type: 'person',
       });
     } else {
-      handleModalComplete();
+      await handleModalComplete();
     }
   };
 
@@ -328,7 +328,7 @@ export function EntitySearchPanel({ isOpen, onClose }: EntitySearchPanelProps) {
         entity_type: 'tag',
       });
     } else {
-      handleModalComplete();
+      await handleModalComplete();
     }
   };
 
@@ -346,13 +346,13 @@ export function EntitySearchPanel({ isOpen, onClose }: EntitySearchPanelProps) {
     }
 
     // Refresh search to show newly uploaded files using refs for latest values
-    searchEntities(searchTermRef.current, selectedTypeRef.current);
+    void searchEntities(searchTermRef.current, selectedTypeRef.current); // catches its own errors
   }, [addCreatedEntityToCanvas, searchEntities]);
 
   // Debounced search
   useEffect(() => {
     const timer = setTimeout(() => {
-      searchEntities(searchTerm, selectedType);
+      void searchEntities(searchTerm, selectedType); // catches its own errors
     }, 300);
     return () => clearTimeout(timer);
   }, [searchTerm, selectedType, searchEntities]);
@@ -419,7 +419,7 @@ export function EntitySearchPanel({ isOpen, onClose }: EntitySearchPanelProps) {
         return (
           <EntityFormModal
             onClose={handleCloseModal}
-            onComplete={(created) => handleModalComplete(created ? { ...created, entity_type: 'entity' } : undefined)}
+            onComplete={(created) => void handleModalComplete(created ? { ...created, entity_type: 'entity' } : undefined)}
             sourcePlugin="investigations-meta-app"
             sourceRecordId={currentInvestigation?.record_id}
           />
@@ -428,7 +428,7 @@ export function EntitySearchPanel({ isOpen, onClose }: EntitySearchPanelProps) {
         return (
           <PlaceFormModal
             onClose={handleCloseModal}
-            onComplete={(created) => handleModalComplete(created ? { ...created, entity_type: 'place' } : undefined)}
+            onComplete={(created) => void handleModalComplete(created ? { ...created, entity_type: 'place' } : undefined)}
             sourcePlugin="investigations-meta-app"
             sourceRecordId={currentInvestigation?.record_id}
           />
@@ -437,7 +437,7 @@ export function EntitySearchPanel({ isOpen, onClose }: EntitySearchPanelProps) {
         return (
           <EventFormModal
             onClose={handleCloseModal}
-            onComplete={(created) => handleModalComplete(created ? { ...created, entity_type: 'event' } : undefined)}
+            onComplete={(created) => void handleModalComplete(created ? { ...created, entity_type: 'event' } : undefined)}
             sourcePlugin="investigations-meta-app"
             sourceRecordId={currentInvestigation?.record_id}
           />
@@ -446,7 +446,7 @@ export function EntitySearchPanel({ isOpen, onClose }: EntitySearchPanelProps) {
         return (
           <NoteFormModal
             onClose={handleCloseModal}
-            onComplete={(created) => handleModalComplete(created ? { ...created, entity_type: 'note' } : undefined)}
+            onComplete={(created) => void handleModalComplete(created ? { ...created, entity_type: 'note' } : undefined)}
             sourcePlugin="investigations-meta-app"
             sourceRecordId={currentInvestigation?.record_id}
           />
@@ -455,7 +455,7 @@ export function EntitySearchPanel({ isOpen, onClose }: EntitySearchPanelProps) {
         return (
           <TaskFormModal
             onClose={handleCloseModal}
-            onComplete={(created) => handleModalComplete(created ? { ...created, entity_type: 'task' } : undefined)}
+            onComplete={(created) => void handleModalComplete(created ? { ...created, entity_type: 'task' } : undefined)}
             sourcePlugin="investigations-meta-app"
             sourceRecordId={currentInvestigation?.record_id}
           />
@@ -464,7 +464,7 @@ export function EntitySearchPanel({ isOpen, onClose }: EntitySearchPanelProps) {
         return (
           <HypothesisFormModal
             onClose={handleCloseModal}
-            onComplete={(created) => handleModalComplete(created ? { ...created, entity_type: 'hypothesis' } : undefined)}
+            onComplete={(created) => void handleModalComplete(created ? { ...created, entity_type: 'hypothesis' } : undefined)}
             sourcePlugin="investigations-meta-app"
             sourceRecordId={currentInvestigation?.record_id}
           />
@@ -473,7 +473,7 @@ export function EntitySearchPanel({ isOpen, onClose }: EntitySearchPanelProps) {
         return (
           <MotiveFormModal
             onClose={handleCloseModal}
-            onComplete={(created) => handleModalComplete(created ? { ...created, entity_type: 'motive' } : undefined)}
+            onComplete={(created) => void handleModalComplete(created ? { ...created, entity_type: 'motive' } : undefined)}
             sourcePlugin="investigations-meta-app"
             sourceRecordId={currentInvestigation?.record_id}
           />
@@ -482,7 +482,7 @@ export function EntitySearchPanel({ isOpen, onClose }: EntitySearchPanelProps) {
         return (
           <InventoryFormModal
             onClose={handleCloseModal}
-            onComplete={(created) => handleModalComplete(created ? { ...created, entity_type: 'inventory_object' } : undefined)}
+            onComplete={(created) => void handleModalComplete(created ? { ...created, entity_type: 'inventory_object' } : undefined)}
             sourcePlugin="investigations-meta-app"
             sourceRecordId={currentInvestigation?.record_id}
           />
@@ -503,7 +503,7 @@ export function EntitySearchPanel({ isOpen, onClose }: EntitySearchPanelProps) {
         return (
           <FileUploadModal
             onClose={handleCloseModal}
-            onComplete={handleFileUploadComplete}
+            onComplete={(uploadedFileIds) => void handleFileUploadComplete(uploadedFileIds)}
             sourcePlugin="investigations-meta-app"
             sourceRecordId={currentInvestigation?.record_id}
           />
@@ -653,7 +653,7 @@ export function EntitySearchPanel({ isOpen, onClose }: EntitySearchPanelProps) {
                             </p>
                           </div>
                           <button
-                            onClick={() => handleAddEntity(result)}
+                            onClick={() => void handleAddEntity(result)}
                             disabled={isOnCanvas || isAdding}
                             className={`p-1.5 rounded transition-colors ${
                               isOnCanvas

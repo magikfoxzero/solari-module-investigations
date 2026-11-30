@@ -1,9 +1,11 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { X } from 'lucide-react';
 import { useInvestigationsStore } from '@/modules/investigations/store';
 import { useFolderFilterStore } from '@/modules/folders/folderFilterStore';
 import { addItemToFolder } from '@/modules/folders/api';
 import { toast } from '@/store/toastStore';
+import { toDateInput } from '@/utils/datetimeLocal';
+import { DATE_INPUT_MAX } from '@/utils/dateInputLimits';
 import type {
   Investigation,
   InvestigationCreateInput,
@@ -23,9 +25,12 @@ interface FormErrors {
   general?: string;
 }
 
+// The statuses the API stores (InvestigationsPlugin's rule, Investigation::STATUS_*). "Active"
+// ('active') is not one, so choosing it was a 422: the API's "active" is a statistic, open +
+// in progress. In Progress was missing.
 const STATUS_OPTIONS: { value: InvestigationStatus; label: string }[] = [
   { value: 'open', label: 'Open' },
-  { value: 'active', label: 'Active' },
+  { value: 'in_progress', label: 'In Progress' },
   { value: 'on_hold', label: 'On Hold' },
   { value: 'closed', label: 'Closed' },
   { value: 'archived', label: 'Archived' },
@@ -38,17 +43,9 @@ const PRIORITY_OPTIONS: { value: InvestigationPriority; label: string }[] = [
   { value: 'critical', label: 'Critical' },
 ];
 
-// Convert date string to YYYY-MM-DD format for HTML date input
-const formatDateForInput = (dateString: string | null | undefined): string => {
-  if (!dateString) return '';
-  try {
-    const date = new Date(dateString);
-    if (isNaN(date.getTime())) return '';
-    return date.toISOString().split('T')[0];
-  } catch {
-    return '';
-  }
-};
+// start_date / end_date are calendar dates: take the date as written. new Date() read a
+// zone-less value as local midnight, which toISOString() moved to the previous day east of UTC.
+const formatDateForInput = toDateInput;
 
 // Parse tags from JSON string to array
 const parseTags = (tagsString: string | null | undefined): string[] => {
@@ -67,6 +64,27 @@ const stringifyTags = (tags: string[]): string => {
   return tags.length > 0 ? JSON.stringify(tags) : '';
 };
 
+interface InvestigationFormState {
+  title: string;
+  description: string;
+  case_number: string;
+  status: InvestigationStatus;
+  priority: InvestigationPriority;
+  start_date: string;
+  end_date: string;
+}
+
+// The form's values for an investigation (empty for a new one)
+const formStateFor = (investigation: Investigation | null): InvestigationFormState => ({
+  title: investigation?.title || '',
+  description: investigation?.description || '',
+  case_number: investigation?.case_number || '',
+  status: investigation?.status || 'open',
+  priority: investigation?.priority || 'medium',
+  start_date: formatDateForInput(investigation?.start_date),
+  end_date: formatDateForInput(investigation?.end_date),
+});
+
 export function InvestigationFormModal({
   investigation,
   onClose,
@@ -75,35 +93,23 @@ export function InvestigationFormModal({
   const { createInvestigation, updateInvestigation, isSaving } = useInvestigationsStore();
   const { selectedFolderId } = useFolderFilterStore();
 
-  const [formData, setFormData] = useState({
-    title: '',
-    description: '',
-    case_number: '',
-    status: 'open' as InvestigationStatus,
-    priority: 'medium' as InvestigationPriority,
-    start_date: '',
-    end_date: '',
-  });
+  const [formData, setFormData] = useState<InvestigationFormState>(() => formStateFor(investigation));
 
   // Handle tags separately as an array for UI
-  const [localTags, setLocalTags] = useState<string[]>([]);
+  const [localTags, setLocalTags] = useState<string[]>(() => parseTags(investigation?.tags));
   const [tagInput, setTagInput] = useState('');
   const [errors, setErrors] = useState<FormErrors>({});
 
-  useEffect(() => {
-    if (investigation) {
-      setFormData({
-        title: investigation.title || '',
-        description: investigation.description || '',
-        case_number: investigation.case_number || '',
-        status: investigation.status || 'open',
-        priority: investigation.priority || 'medium',
-        start_date: formatDateForInput(investigation.start_date),
-        end_date: formatDateForInput(investigation.end_date),
-      });
-      setLocalTags(parseTags(investigation.tags));
-    }
-  }, [investigation]);
+  // Refill when another investigation is passed, not on every update of the same one (that
+  // would wipe what the user typed). Adjusted during render, keyed on the id (react.dev
+  // "Adjusting some state when a prop changes"); this was an effect.
+  const investigationId = investigation?.record_id;
+  const [filledFromId, setFilledFromId] = useState(investigationId);
+  if (investigationId !== filledFromId) {
+    setFilledFromId(investigationId);
+    setFormData(formStateFor(investigation));
+    setLocalTags(parseTags(investigation?.tags));
+  }
 
   const validateForm = (): boolean => {
     const newErrors: FormErrors = {};
@@ -164,7 +170,15 @@ export function InvestigationFormModal({
 
       let result;
       if (investigation) {
-        result = await updateInvestigation(investigation.record_id, submitData);
+        // a cleared field goes as null, or the API keeps the old value (axios drops undefined)
+        result = await updateInvestigation(investigation.record_id, {
+          ...submitData,
+          description: submitData.description ?? null,
+          case_number: submitData.case_number ?? null,
+          start_date: submitData.start_date ?? null,
+          end_date: submitData.end_date ?? null,
+          tags: submitData.tags ?? null,
+        });
       } else {
         result = await createInvestigation(submitData);
 
@@ -191,7 +205,8 @@ export function InvestigationFormModal({
         );
         await onSave();
       } else {
-        throw new Error('Operation failed');
+        // the store caught the failure (null): its error says why; the modal stays open
+        toast.error('Failed to save investigation', useInvestigationsStore.getState().error ?? 'Please try again.');
       }
     } catch {
       console.error('Failed to save investigation');
@@ -223,7 +238,7 @@ export function InvestigationFormModal({
         </div>
 
         {/* Form */}
-        <form onSubmit={handleSubmit} className="p-6 space-y-6">
+        <form onSubmit={(e) => void handleSubmit(e)} className="p-6 space-y-6">
           {/* Title */}
           <div>
             <label className="block text-sm font-medium text-space-200 mb-2">
@@ -318,6 +333,7 @@ export function InvestigationFormModal({
               </label>
               <input
                 type="date"
+                max={DATE_INPUT_MAX}
                 name="start_date"
                 value={formData.start_date}
                 onChange={handleChange}
@@ -330,6 +346,7 @@ export function InvestigationFormModal({
               </label>
               <input
                 type="date"
+                max={DATE_INPUT_MAX}
                 name="end_date"
                 value={formData.end_date}
                 onChange={handleChange}

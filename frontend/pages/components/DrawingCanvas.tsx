@@ -51,10 +51,11 @@ export const DrawingCanvas = memo(function DrawingCanvas({ viewport, zoom }: Dra
   const isPointNearDrawing = useCallback(
     (point: DrawingPoint, drawing: InvestigationDrawing, threshold: number): boolean => {
       const points = drawing.points;
-      if (!points || points.length === 0) return false;
+      if (!points) return false;
 
       const start = points[0];
       const end = points[points.length - 1];
+      if (!start || !end) return false; // no points
 
       // Helper to get bounds - from drawing.bounds or calculated from points
       const getBounds = () => {
@@ -132,8 +133,8 @@ export const DrawingCanvas = memo(function DrawingCanvas({ viewport, zoom }: Dra
         }
 
         case 'label': {
-          // For labels, check if point is near the text position
-          const labelPos = points[0];
+          // For labels, check if point is near the text position (its first point)
+          const labelPos = start;
           const textWidth = (drawing.text?.length || 1) * (drawing.size || 14) * 0.6;
           const textHeight = (drawing.size || 14) * 1.2;
           return (
@@ -187,11 +188,10 @@ export const DrawingCanvas = memo(function DrawingCanvas({ viewport, zoom }: Dra
       case 'pencil':
         if (currentPoints.length >= 2) {
           ctx.beginPath();
-          const firstScreen = canvasToScreen(currentPoints[0].x, currentPoints[0].y);
-          ctx.moveTo(firstScreen.x, firstScreen.y);
-          for (let i = 1; i < currentPoints.length; i++) {
-            const ptScreen = canvasToScreen(currentPoints[i].x, currentPoints[i].y);
-            ctx.lineTo(ptScreen.x, ptScreen.y);
+          for (const [i, pt] of currentPoints.entries()) {
+            const ptScreen = canvasToScreen(pt.x, pt.y);
+            if (i === 0) ctx.moveTo(ptScreen.x, ptScreen.y);
+            else ctx.lineTo(ptScreen.x, ptScreen.y);
           }
           ctx.stroke();
         }
@@ -269,11 +269,10 @@ export const DrawingCanvas = memo(function DrawingCanvas({ viewport, zoom }: Dra
         ctx.lineWidth = drawSize * zoom * 2;
         if (currentPoints.length >= 2) {
           ctx.beginPath();
-          const firstScreen = canvasToScreen(currentPoints[0].x, currentPoints[0].y);
-          ctx.moveTo(firstScreen.x, firstScreen.y);
-          for (let i = 1; i < currentPoints.length; i++) {
-            const ptScreen = canvasToScreen(currentPoints[i].x, currentPoints[i].y);
-            ctx.lineTo(ptScreen.x, ptScreen.y);
+          for (const [i, pt] of currentPoints.entries()) {
+            const ptScreen = canvasToScreen(pt.x, pt.y);
+            if (i === 0) ctx.moveTo(ptScreen.x, ptScreen.y);
+            else ctx.lineTo(ptScreen.x, ptScreen.y);
           }
           ctx.stroke();
         }
@@ -317,7 +316,8 @@ export const DrawingCanvas = memo(function DrawingCanvas({ viewport, zoom }: Dra
             .slice(0, 500); // Limit length to 500 characters
 
           if (sanitized) {
-            addDrawing({
+            // catches its own errors (store error state)
+            void addDrawing({
               tool: 'label',
               points: [point],
               color: drawColor,
@@ -375,7 +375,7 @@ export const DrawingCanvas = memo(function DrawingCanvas({ viewport, zoom }: Dra
 
         // Delete found drawings
         drawingsToDelete.forEach((id) => {
-          deleteDrawing(id);
+          void deleteDrawing(id); // catches its own errors (rollback)
         });
 
         // Track eraser path for visual feedback
@@ -490,8 +490,8 @@ export const DrawingCanvas = memo(function DrawingCanvas({ viewport, zoom }: Dra
   // Handle mouse leave - save drawing and reset state to prevent stuck drawing state
   const handleMouseLeave = useCallback(() => {
     if (isDrawing) {
-      // Save the drawing before resetting state
-      handleMouseUp();
+      // Save the drawing before resetting state (handleMouseUp catches its own errors)
+      void handleMouseUp();
     }
   }, [isDrawing, handleMouseUp]);
 
@@ -558,7 +558,7 @@ export const DrawingCanvas = memo(function DrawingCanvas({ viewport, zoom }: Dra
       }}
       onMouseDown={handleMouseDown}
       onMouseMove={handleMouseMove}
-      onMouseUp={handleMouseUp}
+      onMouseUp={() => void handleMouseUp()}
       onMouseLeave={handleMouseLeave}
     />
   );

@@ -2,6 +2,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, fireEvent, waitFor } from '@testing-library/react';
 import { DrawingCanvas } from '../components/DrawingCanvas';
 import { useInvestigationsStore } from '@/modules/investigations/store';
+import type { InvestigationDrawing, InvestigationDrawingCreateInput } from '@/modules/investigations/types';
+import { defined } from '@/test/defined';
+import { makeDrawing } from '../../__tests__/fixtures';
+
+const canvasOf = (container: HTMLElement) => defined(container.querySelector('canvas'), 'the drawing canvas');
 
 // Mock the investigations store
 vi.mock('@/modules/investigations/store', () => ({
@@ -9,7 +14,7 @@ vi.mock('@/modules/investigations/store', () => ({
 }));
 
 describe('DrawingCanvas', () => {
-  const mockAddDrawing = vi.fn();
+  const mockAddDrawing = vi.fn<(data: InvestigationDrawingCreateInput) => Promise<InvestigationDrawing | null>>();
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -88,7 +93,7 @@ describe('DrawingCanvas', () => {
       <DrawingCanvas viewport={{ x: 0, y: 0 }} zoom={1} />
     );
 
-    const canvas = container.querySelector('canvas') as HTMLCanvasElement;
+    const canvas = canvasOf(container);
 
     fireEvent.mouseDown(canvas, {
       clientX: 100,
@@ -105,7 +110,7 @@ describe('DrawingCanvas', () => {
       <DrawingCanvas viewport={{ x: 0, y: 0 }} zoom={1} />
     );
 
-    const canvas = container.querySelector('canvas') as HTMLCanvasElement;
+    const canvas = canvasOf(container);
 
     fireEvent.mouseDown(canvas, {
       clientX: 100,
@@ -133,7 +138,7 @@ describe('DrawingCanvas', () => {
       <DrawingCanvas viewport={{ x: 0, y: 0 }} zoom={1} />
     );
 
-    const canvas = container.querySelector('canvas') as HTMLCanvasElement;
+    const canvas = canvasOf(container);
 
     fireEvent.mouseDown(canvas, {
       clientX: 100,
@@ -147,19 +152,13 @@ describe('DrawingCanvas', () => {
   });
 
   it('saves drawing on mouse up after drawing', async () => {
-    mockAddDrawing.mockResolvedValue({
-      record_id: 'draw-1',
-      tool: 'pencil',
-      points: [],
-      color: '#ef4444',
-      size: 4,
-    });
+    mockAddDrawing.mockResolvedValue(makeDrawing({ tool: 'pencil', points: [], color: '#ef4444', size: 4 }));
 
     const { container } = render(
       <DrawingCanvas viewport={{ x: 0, y: 0 }} zoom={1} />
     );
 
-    const canvas = container.querySelector('canvas') as HTMLCanvasElement;
+    const canvas = canvasOf(container);
 
     // Start drawing
     fireEvent.mouseDown(canvas, {
@@ -180,11 +179,11 @@ describe('DrawingCanvas', () => {
       expect(mockAddDrawing).toHaveBeenCalled();
     });
 
-    const callArgs = mockAddDrawing.mock.calls[0][0];
-    expect(callArgs.tool).toBe('pencil');
-    expect(callArgs.color).toBe('#ef4444');
-    expect(callArgs.size).toBe(4);
-    expect(callArgs.points.length).toBeGreaterThanOrEqual(2);
+    expect(mockAddDrawing).toHaveBeenCalledWith(
+      expect.objectContaining({ tool: 'pencil', color: '#ef4444', size: 4 }),
+    );
+    const [saved] = defined(mockAddDrawing.mock.calls[0], 'the addDrawing call');
+    expect(saved.points.length).toBeGreaterThanOrEqual(2);
   });
 
   it('does not save drawing with fewer than 2 points', async () => {
@@ -192,7 +191,7 @@ describe('DrawingCanvas', () => {
       <DrawingCanvas viewport={{ x: 0, y: 0 }} zoom={1} />
     );
 
-    const canvas = container.querySelector('canvas') as HTMLCanvasElement;
+    const canvas = canvasOf(container);
 
     // Start drawing
     fireEvent.mouseDown(canvas, {
@@ -211,19 +210,13 @@ describe('DrawingCanvas', () => {
   });
 
   it('saves drawing on mouse leave while drawing', async () => {
-    mockAddDrawing.mockResolvedValue({
-      record_id: 'draw-1',
-      tool: 'pencil',
-      points: [],
-      color: '#ef4444',
-      size: 4,
-    });
+    mockAddDrawing.mockResolvedValue(makeDrawing({ tool: 'pencil', points: [], color: '#ef4444', size: 4 }));
 
     const { container } = render(
       <DrawingCanvas viewport={{ x: 0, y: 0 }} zoom={1} />
     );
 
-    const canvas = container.querySelector('canvas') as HTMLCanvasElement;
+    const canvas = canvasOf(container);
 
     // Start drawing
     fireEvent.mouseDown(canvas, {
@@ -245,30 +238,24 @@ describe('DrawingCanvas', () => {
   });
 
   it('applies viewport transform correctly', async () => {
-    mockAddDrawing.mockResolvedValue({
-      record_id: 'draw-1',
-      tool: 'pencil',
-      points: [],
-      color: '#ef4444',
-      size: 4,
-    });
+    mockAddDrawing.mockResolvedValue(makeDrawing({ tool: 'pencil', points: [], color: '#ef4444', size: 4 }));
 
     const { container } = render(
       <DrawingCanvas viewport={{ x: 50, y: 50 }} zoom={2} />
     );
 
-    const canvas = container.querySelector('canvas') as HTMLCanvasElement;
+    const canvas = canvasOf(container);
 
-    // Mock getBoundingClientRect
-    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({
-      left: 0,
-      top: 0,
-      right: 800,
-      bottom: 600,
+    // screenToCanvas measures the canvas's container, not the canvas
+    vi.spyOn(defined(canvas.parentElement, 'the canvas container'), 'getBoundingClientRect').mockReturnValue({
+      left: 10,
+      top: 20,
+      right: 810,
+      bottom: 620,
       width: 800,
       height: 600,
-      x: 0,
-      y: 0,
+      x: 10,
+      y: 20,
       toJSON: () => ({}),
     });
 
@@ -286,9 +273,15 @@ describe('DrawingCanvas', () => {
       expect(mockAddDrawing).toHaveBeenCalled();
     });
 
-    // Points should be transformed by viewport and zoom
-    const callArgs = mockAddDrawing.mock.calls[0][0];
-    expect(callArgs.points).toBeDefined();
+    // Points are in canvas space: (screen - container offset - viewport) / zoom
+    expect(mockAddDrawing).toHaveBeenCalledWith(
+      expect.objectContaining({
+        points: [
+          { x: (100 - 10 - 50) / 2, y: (100 - 20 - 50) / 2 },
+          { x: (200 - 10 - 50) / 2, y: (200 - 20 - 50) / 2 },
+        ],
+      }),
+    );
   });
 
   it('uses the current drawing tool', async () => {
@@ -300,19 +293,13 @@ describe('DrawingCanvas', () => {
       addDrawing: mockAddDrawing,
     });
 
-    mockAddDrawing.mockResolvedValue({
-      record_id: 'draw-1',
-      tool: 'rectangle',
-      points: [],
-      color: '#3b82f6',
-      size: 8,
-    });
+    mockAddDrawing.mockResolvedValue(makeDrawing({ tool: 'rectangle', points: [], color: '#3b82f6', size: 8 }));
 
     const { container } = render(
       <DrawingCanvas viewport={{ x: 0, y: 0 }} zoom={1} />
     );
 
-    const canvas = container.querySelector('canvas') as HTMLCanvasElement;
+    const canvas = canvasOf(container);
 
     fireEvent.mouseDown(canvas, { clientX: 100, clientY: 100, button: 0 });
     fireEvent.mouseMove(canvas, { clientX: 200, clientY: 200 });
@@ -322,10 +309,9 @@ describe('DrawingCanvas', () => {
       expect(mockAddDrawing).toHaveBeenCalled();
     });
 
-    const callArgs = mockAddDrawing.mock.calls[0][0];
-    expect(callArgs.tool).toBe('rectangle');
-    expect(callArgs.color).toBe('#3b82f6');
-    expect(callArgs.size).toBe(8);
+    expect(mockAddDrawing).toHaveBeenCalledWith(
+      expect.objectContaining({ tool: 'rectangle', color: '#3b82f6', size: 8 }),
+    );
   });
 
   it('handles drawing errors gracefully', async () => {
@@ -336,7 +322,7 @@ describe('DrawingCanvas', () => {
       <DrawingCanvas viewport={{ x: 0, y: 0 }} zoom={1} />
     );
 
-    const canvas = container.querySelector('canvas') as HTMLCanvasElement;
+    const canvas = canvasOf(container);
 
     fireEvent.mouseDown(canvas, { clientX: 100, clientY: 100, button: 0 });
     fireEvent.mouseMove(canvas, { clientX: 200, clientY: 200 });

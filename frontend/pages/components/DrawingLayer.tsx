@@ -238,16 +238,41 @@ function renderDrawingShape(ctx: CanvasRenderingContext2D, drawing: Investigatio
   }
 }
 
+// First and last point of a drawing with at least two points, else null
+function endpoints(points: DrawingPoint[] | null | undefined): { start: DrawingPoint; end: DrawingPoint } | null {
+  if (!points || points.length < 2) return null;
+  const start = points[0];
+  const end = points[points.length - 1];
+  return start && end ? { start, end } : null;
+}
+
+type DrawingBounds = NonNullable<InvestigationDrawing['bounds']>;
+
+// A shape's bounds: the stored ones, else the box spanned by its first and last point
+function shapeBounds(drawing: InvestigationDrawing): DrawingBounds | null {
+  if (drawing.bounds) return drawing.bounds;
+  const ends = endpoints(drawing.points);
+  if (!ends) return null;
+  const { start, end } = ends;
+  return {
+    left: Math.min(start.x, end.x),
+    top: Math.min(start.y, end.y),
+    right: Math.max(start.x, end.x),
+    bottom: Math.max(start.y, end.y),
+    width: Math.abs(end.x - start.x),
+    height: Math.abs(end.y - start.y),
+  };
+}
+
 // Render pencil path (freehand)
 function renderPencil(ctx: CanvasRenderingContext2D, drawing: InvestigationDrawing) {
   const points = drawing.points;
   if (!points || points.length < 2) return;
 
   ctx.beginPath();
-  ctx.moveTo(points[0].x, points[0].y);
-
-  for (let i = 1; i < points.length; i++) {
-    ctx.lineTo(points[i].x, points[i].y);
+  for (const [i, p] of points.entries()) {
+    if (i === 0) ctx.moveTo(p.x, p.y);
+    else ctx.lineTo(p.x, p.y);
   }
 
   ctx.stroke();
@@ -255,11 +280,10 @@ function renderPencil(ctx: CanvasRenderingContext2D, drawing: InvestigationDrawi
 
 // Render line
 function renderLine(ctx: CanvasRenderingContext2D, drawing: InvestigationDrawing) {
-  const points = drawing.points;
-  if (!points || points.length < 2) return;
+  const ends = endpoints(drawing.points);
+  if (!ends) return;
 
-  const start = points[0];
-  const end = points[points.length - 1];
+  const { start, end } = ends;
 
   ctx.beginPath();
   ctx.moveTo(start.x, start.y);
@@ -269,21 +293,7 @@ function renderLine(ctx: CanvasRenderingContext2D, drawing: InvestigationDrawing
 
 // Render rectangle
 function renderRectangle(ctx: CanvasRenderingContext2D, drawing: InvestigationDrawing) {
-  let bounds = drawing.bounds;
-
-  if (!bounds && drawing.points && drawing.points.length >= 2) {
-    const start = drawing.points[0];
-    const end = drawing.points[drawing.points.length - 1];
-    bounds = {
-      left: Math.min(start.x, end.x),
-      top: Math.min(start.y, end.y),
-      right: Math.max(start.x, end.x),
-      bottom: Math.max(start.y, end.y),
-      width: Math.abs(end.x - start.x),
-      height: Math.abs(end.y - start.y),
-    };
-  }
-
+  const bounds = shapeBounds(drawing);
   if (!bounds) return;
 
   const width = bounds.right - bounds.left;
@@ -294,21 +304,7 @@ function renderRectangle(ctx: CanvasRenderingContext2D, drawing: InvestigationDr
 
 // Render circle/ellipse
 function renderCircle(ctx: CanvasRenderingContext2D, drawing: InvestigationDrawing) {
-  let bounds = drawing.bounds;
-
-  if (!bounds && drawing.points && drawing.points.length >= 2) {
-    const start = drawing.points[0];
-    const end = drawing.points[drawing.points.length - 1];
-    bounds = {
-      left: Math.min(start.x, end.x),
-      top: Math.min(start.y, end.y),
-      right: Math.max(start.x, end.x),
-      bottom: Math.max(start.y, end.y),
-      width: Math.abs(end.x - start.x),
-      height: Math.abs(end.y - start.y),
-    };
-  }
-
+  const bounds = shapeBounds(drawing);
   if (!bounds) return;
 
   const cx = (bounds.left + bounds.right) / 2;
@@ -323,21 +319,7 @@ function renderCircle(ctx: CanvasRenderingContext2D, drawing: InvestigationDrawi
 
 // Render diamond
 function renderDiamond(ctx: CanvasRenderingContext2D, drawing: InvestigationDrawing) {
-  let bounds = drawing.bounds;
-
-  if (!bounds && drawing.points && drawing.points.length >= 2) {
-    const start = drawing.points[0];
-    const end = drawing.points[drawing.points.length - 1];
-    bounds = {
-      left: Math.min(start.x, end.x),
-      top: Math.min(start.y, end.y),
-      right: Math.max(start.x, end.x),
-      bottom: Math.max(start.y, end.y),
-      width: Math.abs(end.x - start.x),
-      height: Math.abs(end.y - start.y),
-    };
-  }
-
+  const bounds = shapeBounds(drawing);
   if (!bounds) return;
 
   const cx = (bounds.left + bounds.right) / 2;
@@ -356,11 +338,10 @@ function renderDiamond(ctx: CanvasRenderingContext2D, drawing: InvestigationDraw
 
 // Render arrow
 function renderArrow(ctx: CanvasRenderingContext2D, drawing: InvestigationDrawing) {
-  const points = drawing.points;
-  if (!points || points.length < 2) return;
+  const ends = endpoints(drawing.points);
+  if (!ends) return;
 
-  const start = points[0];
-  const end = points[points.length - 1];
+  const { start, end } = ends;
 
   // Draw line
   ctx.beginPath();
@@ -410,9 +391,10 @@ function renderLabel(ctx: CanvasRenderingContext2D, drawing: InvestigationDrawin
 
   let x = 0, y = 0;
 
-  if (drawing.points && drawing.points.length > 0) {
-    x = drawing.points[0].x;
-    y = drawing.points[0].y;
+  const firstPoint = drawing.points?.[0];
+  if (firstPoint) {
+    x = firstPoint.x;
+    y = firstPoint.y;
   } else if (drawing.bounds) {
     x = drawing.bounds.left;
     y = drawing.bounds.top;

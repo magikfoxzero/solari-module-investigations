@@ -4,6 +4,8 @@ import { LoadingRocket } from '@/components/common/LoadingRocket';
 import { useInvestigationsStore } from '@/modules/investigations/store';
 import { toast } from '@/store/toastStore';
 import { confirmAction } from '@/store/uiStore';
+import { getErrorMessage } from '@/utils/errorUtils';
+import { lookupTable } from '@/utils/lookupTable';
 import { Canvas } from './components/Canvas';
 import { Toolbar } from './components/Toolbar';
 import { ZoomControls } from './components/ZoomControls';
@@ -68,11 +70,16 @@ export function InvestigationCanvasPage() {
       if (success) {
         navigate('/apps/investigations');
       } else {
-        toast.error('Delete failed', 'Failed to delete investigation. Please try again.');
+        // the store's error says why; its banner would repeat it, so say it once, here
+        toast.error(
+          'Delete failed',
+          useInvestigationsStore.getState().error ?? 'Failed to delete investigation. Please try again.',
+        );
+        clearError();
       }
     } catch (err) {
       console.error('Delete investigation error:', err);
-      toast.error('Error', err instanceof Error ? err.message : 'An unexpected error occurred');
+      toast.error('Error', getErrorMessage(err, 'An unexpected error occurred'));
     } finally {
       setIsDeleting(false);
     }
@@ -84,7 +91,7 @@ export function InvestigationCanvasPage() {
   // Load investigation on mount
   useEffect(() => {
     if (id) {
-      loadInvestigation(id);
+      void loadInvestigation(id); // catches its own errors (store error state)
     }
 
     return () => {
@@ -190,7 +197,7 @@ export function InvestigationCanvasPage() {
             <Settings size={18} className="md:w-5 md:h-5" />
           </button>
           <button
-            onClick={handleDeleteInvestigation}
+            onClick={() => void handleDeleteInvestigation()}
             disabled={isDeleting}
             className="p-1.5 md:p-2 hover:bg-red-500/20 rounded-lg transition-colors disabled:opacity-50"
             title="Delete Investigation"
@@ -289,7 +296,7 @@ export function InvestigationCanvasPage() {
             setShowSettingsModal(false);
             // Reload to get updated data
             if (id) {
-              loadInvestigation(id);
+              await loadInvestigation(id); // catches its own errors (store error state)
             }
           }}
         />
@@ -306,14 +313,13 @@ export function InvestigationCanvasPage() {
 
 // Status badge component
 function StatusBadge({ status }: { status: string }) {
-  const statusConfig: Record<string, { label: string; color: string }> = {
+  const statusConfig = lookupTable<{ label: string; color: string }>()({
     open: { label: 'Open', color: 'bg-blue-500/20 text-blue-400 border-blue-500/30' },
-    active: { label: 'Active', color: 'bg-green-500/20 text-green-400 border-green-500/30' },
     in_progress: { label: 'In Progress', color: 'bg-cyan-500/20 text-cyan-400 border-cyan-500/30' },
     closed: { label: 'Closed', color: 'bg-gray-500/20 text-gray-400 border-gray-500/30' },
     archived: { label: 'Archived', color: 'bg-purple-500/20 text-purple-400 border-purple-500/30' },
     on_hold: { label: 'On Hold', color: 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30' },
-  };
+  });
 
   const config = statusConfig[status] || statusConfig.open;
 

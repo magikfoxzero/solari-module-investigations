@@ -18,8 +18,14 @@ class CanvasStateUpdated implements ShouldBroadcast
 
     public IdentityUserContract $user;
 
+    /**
+     * @var array<string, mixed>
+     */
     public array $canvasState;
 
+    /**
+     * @param array<string, mixed> $canvasState
+     */
     public function __construct(Investigation $investigation, IdentityUserContract $user, array $canvasState)
     {
         $this->investigation = $investigation;
@@ -50,8 +56,8 @@ class CanvasStateUpdated implements ShouldBroadcast
             'investigation_id' => $this->investigation->record_id,
             'canvas_state' => $this->canvasState,
             'user' => [
-                'record_id' => $this->user->record_id,
-                'username' => $this->user->username,
+                'record_id' => $this->user->getRecordId(),
+                'username' => $this->user->getUsername(),
             ],
             'timestamp' => now()->toISOString(),
         ];

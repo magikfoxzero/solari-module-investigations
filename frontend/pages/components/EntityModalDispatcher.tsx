@@ -80,7 +80,7 @@ export function EntityModalDispatcher({ entityType, entityId, onClose }: EntityM
       }
     };
 
-    fetchEntity();
+    void fetchEntity(); // catches its own errors (error state)
   }, [entityType, entityId]);
 
   // Handle onComplete callback (most modals)

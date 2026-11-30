@@ -3,16 +3,28 @@
 namespace NewSolari\Investigations\Controllers;
 
 use NewSolari\Core\Contracts\IdentityUserContract;
+use NewSolari\Core\Entity\BaseEntity;
+use NewSolari\Core\Support\ArrayShape;
+use NewSolari\Core\Support\DataOrigin;
+use NewSolari\Core\Support\MalformedDataException;
 use NewSolari\Investigations\InvestigationsPlugin;
 use NewSolari\Investigations\Models\Investigation;
+use NewSolari\Investigations\Models\InvestigationNode;
+use NewSolari\Investigations\Support\EntityText;
 use NewSolari\AIService\Contracts\AIServiceInterface;
 use NewSolari\AIService\Exceptions\AIServiceException;
+use NewSolari\AIService\Exceptions\UnsupportedFileException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
 
 use NewSolari\Core\Http\BaseController;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
+use Illuminate\Http\Exceptions\HttpResponseException;
+use Illuminate\Auth\AuthenticationException;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Validation\ValidationException;
 
 class InvestigationAIController extends BaseController
 {
@@ -95,12 +107,16 @@ class InvestigationAIController extends BaseController
                 return $this->errorResponse('Node not found', 404);
             }
 
-            // Get the linked entity content
+            // Get the linked entity content - only of a record the caller may read: the node is
+            // on a canvas they can edit, the record behind it may be someone else's private one
             $plugin = $this->getPlugin();
             $entity = $plugin->resolveEntity($node->entity_type, $node->entity_id);
 
             if (!$entity) {
                 return $this->errorResponse('Entity not found', 404);
+            }
+            if (! $plugin->canUserAccessLinkedEntity($node->entity_type, $node->entity_id, $access['user'])) {
+                return $this->errorResponse('Permission denied: you cannot view this node\'s record', 403);
             }
 
             // Extract text content from the entity
@@ -125,6 +141,8 @@ class InvestigationAIController extends BaseController
                 'investigation_id' => $id,
             ]);
             return $this->errorResponse($e->userMessage, 503);
+        } catch (HttpExceptionInterface|HttpResponseException|AuthenticationException|AuthorizationException|ValidationException $e) {
+            throw $e;
         } catch (\Exception $e) {
             Log::error('AI summarize node failed', [
                 'error' => $e->getMessage(),
@@ -172,6 +190,9 @@ class InvestigationAIController extends BaseController
             $result = $aiService->summarizeFile($file);
 
             return $this->successResponse($result);
+        } catch (UnsupportedFileException $e) {
+            // content is not what the file claims to be: the client's file, never retryable
+            return $this->errorResponse($e->userMessage, 422);
         } catch (AIServiceException $e) {
             Log::error('AI summarize file failed', [
                 'error' => $e->getMessage(),
@@ -180,6 +201,8 @@ class InvestigationAIController extends BaseController
                 'investigation_id' => $id,
             ]);
             return $this->errorResponse($e->userMessage, 503);
+        } catch (HttpExceptionInterface|HttpResponseException|AuthenticationException|AuthorizationException|ValidationException $e) {
+            throw $e;
         } catch (\Exception $e) {
             Log::error('AI summarize file failed', [
                 'error' => $e->getMessage(),
@@ -202,21 +225,17 @@ class InvestigationAIController extends BaseController
             }
 
             $investigation = $access['investigation'];
-            $plugin = $this->getPlugin();
 
-            // Get all nodes with their entity content
+            // Get all nodes with their entity content (readable records only: nodeContentFor)
             $nodes = $investigation->nodes()->get();
             $connections = $investigation->connections()->get();
 
             $nodeData = [];
             foreach ($nodes as $node) {
-                $entity = $plugin->resolveEntity($node->entity_type, $node->entity_id);
-                $content = $entity ? $this->extractEntityContent($entity, $node->entity_type) : $node->label_override ?? 'Unknown';
-
                 $nodeData[] = [
                     'id' => $node->record_id,
                     'type' => $node->entity_type,
-                    'content' => $content,
+                    'content' => $this->nodeContentFor($node, $access['user']),
                 ];
             }
 
@@ -251,6 +270,8 @@ class InvestigationAIController extends BaseController
                 'investigation_id' => $id,
             ]);
             return $this->errorResponse($e->userMessage, 503);
+        } catch (HttpExceptionInterface|HttpResponseException|AuthenticationException|AuthorizationException|ValidationException $e) {
+            throw $e;
         } catch (\Exception $e) {
             Log::error('AI summarize investigation failed', [
                 'error' => $e->getMessage(),
@@ -273,9 +294,8 @@ class InvestigationAIController extends BaseController
             }
 
             $investigation = $access['investigation'];
-            $plugin = $this->getPlugin();
 
-            // Get all nodes with their entity content
+            // Get all nodes with their entity content (readable records only: nodeContentFor)
             $nodes = $investigation->nodes()->get();
             $connections = $investigation->connections()->get();
 
@@ -285,14 +305,15 @@ class InvestigationAIController extends BaseController
 
             $nodeData = [];
             foreach ($nodes as $node) {
-                $entity = $plugin->resolveEntity($node->entity_type, $node->entity_id);
-                $content = $entity ? $this->extractEntityContent($entity, $node->entity_type) : $node->label_override ?? 'Unknown';
+                $content = $this->nodeContentFor($node, $access['user']);
                 $tags = [];
-                if (is_array($node->tags)) {
-                    $tags = $node->tags;
-                } elseif (is_string($node->tags) && !empty($node->tags)) {
-                    $decoded = json_decode($node->tags, true);
-                    $tags = is_array($decoded) ? $decoded : [];
+                // a restricted node's tags are masked like its record (getVisibleNodesForUser)
+                if (! $this->getPlugin()->canUserAccessLinkedEntity($node->entity_type, $node->entity_id, $access['user'])) {
+                    $tags = [];
+                } elseif (is_array($node->tags)) {
+                    // tags is cast to 'array' (InvestigationNode): never the raw JSON string. The
+                    // AI service takes a list of strings ('tags.*' => 'string' on write).
+                    $tags = array_values(array_filter($node->tags, 'is_string'));
                 }
 
                 $nodeData[] = [
@@ -324,6 +345,8 @@ class InvestigationAIController extends BaseController
                 'investigation_id' => $id,
             ]);
             return $this->errorResponse($e->userMessage, 503);
+        } catch (HttpExceptionInterface|HttpResponseException|AuthenticationException|AuthorizationException|ValidationException $e) {
+            throw $e;
         } catch (\Exception $e) {
             Log::error('AI analyze correlations failed', [
                 'error' => $e->getMessage(),
@@ -355,7 +378,10 @@ class InvestigationAIController extends BaseController
             }
 
             $file = $request->file('file');
-            $detailLevel = $request->input('detail_level', 'standard');
+            // a form's empty field is null here (ConvertEmptyStringsToNull), which 'nullable'
+            // lets through: input('detail_level', 'standard') passed that null to
+            // generateMindMap(string), a TypeError (500)
+            $detailLevel = $request->filled('detail_level') ? $request->string('detail_level')->toString() : 'standard';
 
             // Validate file type
             // Note: .doc/.docx not supported - would require additional libraries to extract text
@@ -374,6 +400,9 @@ class InvestigationAIController extends BaseController
             $result = $aiService->generateMindMap($file, $detailLevel);
 
             return $this->successResponse($result);
+        } catch (UnsupportedFileException $e) {
+            // content is not what the file claims to be: the client's file, never retryable
+            return $this->errorResponse($e->userMessage, 422);
         } catch (AIServiceException $e) {
             Log::error('AI generate mind map failed', [
                 'error' => $e->getMessage(),
@@ -382,6 +411,8 @@ class InvestigationAIController extends BaseController
                 'investigation_id' => $id,
             ]);
             return $this->errorResponse($e->userMessage, 503);
+        } catch (HttpExceptionInterface|HttpResponseException|AuthenticationException|AuthorizationException|ValidationException $e) {
+            throw $e;
         } catch (\Exception $e) {
             Log::error('AI generate mind map failed', [
                 'error' => $e->getMessage(),
@@ -458,7 +489,8 @@ class InvestigationAIController extends BaseController
             }
 
             $validator = Validator::make($request->all(), [
-                'nodes' => 'required|array',
+                // lists (the mind map's nodes and connections): read with ArrayShape below
+                'nodes' => 'required|list',
                 'nodes.*.id' => 'required|string',
                 'nodes.*.content' => 'required|string|max:500',
                 'nodes.*.type' => 'required|string',
@@ -466,7 +498,7 @@ class InvestigationAIController extends BaseController
                 'nodes.*.tags' => 'nullable|array',
                 'nodes.*.startDate' => 'nullable|date_format:Y-m-d',
                 'nodes.*.endDate' => 'nullable|date_format:Y-m-d',
-                'connections' => 'nullable|array',
+                'connections' => 'nullable|list',
                 'connections.*.fromId' => 'required|string',
                 'connections.*.toId' => 'required|string',
                 'connections.*.label' => 'nullable|string|max:100',
@@ -479,21 +511,30 @@ class InvestigationAIController extends BaseController
 
             $investigation = $access['investigation'];
             $user = $access['user'];
-            $nodes = $request->input('nodes', []);
-            $connections = $request->input('connections', []);
+            // validated: the shapes the rules checked (a failure would be a 422, never happens)
+            $validated = ArrayShape::asObject($validator->validated(), DataOrigin::Input);
+            $nodes = ArrayShape::objectList($validated, 'nodes', DataOrigin::Input);
+            $connections = isset($validated['connections']) ? ArrayShape::objectList($validated, 'connections', DataOrigin::Input) : [];
 
             // Get existing nodes on this canvas to check for duplicates and calculate positions
             $existingNodes = $investigation->nodes()->get();
             $existingConnections = $investigation->connections()->get();
 
-            // Build a map of existing node titles to their investigation node IDs
+            // Build a map of existing node titles to their investigation node IDs - from records
+            // the caller may read only (canUserAccessLinkedEntity, the rule show() masks nodes by).
+            // Every node's record used to count: a submitted title equal to a restricted record's
+            // title came back as a reused node, which told the caller what that record is called.
+            $plugin = $this->getPlugin();
             $existingTitleMap = [];
             foreach ($existingNodes as $existingNode) {
                 // Use resolveEntity() method since there's no eager-loadable relationship
-                $entity = $existingNode->resolveEntity();
+                $entity = $plugin->canUserAccessLinkedEntity($existingNode->entity_type, $existingNode->entity_id, $user)
+                    ? $existingNode->resolveEntity()
+                    : null;
                 if ($entity) {
                     // Check for full_name (Person), title (Note/Event), or name (most entities)
-                    $title = $entity->full_name ?? $entity->title ?? $entity->name ?? $existingNode->label_override ?? '';
+                    $title = EntityText::of($entity, 'full_name') ?? EntityText::of($entity, 'title')
+                        ?? EntityText::of($entity, 'name') ?? $existingNode->label_override ?? '';
                     $normalizedTitle = strtolower(trim($title));
                     if (!empty($normalizedTitle)) {
                         $existingTitleMap[$normalizedTitle] = $existingNode->record_id;
@@ -520,7 +561,15 @@ class InvestigationAIController extends BaseController
             $newNodeIndex = 0;
 
             // Process each node - reuse existing or create new
-            foreach ($nodes as $nodeData) {
+            foreach ($nodes as $node) {
+                $nodeData = [
+                    'id' => ArrayShape::string($node, 'id', DataOrigin::Input),
+                    'content' => ArrayShape::string($node, 'content', DataOrigin::Input),
+                    'type' => ArrayShape::string($node, 'type', DataOrigin::Input),
+                    'description' => ArrayShape::stringOrNull($node, 'description', DataOrigin::Input) ?? '',
+                    'startDate' => ArrayShape::stringOrNull($node, 'startDate', DataOrigin::Input),
+                    'endDate' => ArrayShape::stringOrNull($node, 'endDate', DataOrigin::Input),
+                ];
                 $normalizedContent = strtolower(trim($nodeData['content']));
 
                 // Check if a node with this title already exists on the canvas
@@ -551,8 +600,8 @@ class InvestigationAIController extends BaseController
                         'entity_id' => $entityResult['entity_id'],
                         'x' => $posX,
                         'y' => $posY,
-                        'tags' => $nodeData['tags'] ?? [],
-                        'partition_id' => $user->partition_id,
+                        'tags' => isset($node['tags']) ? ArrayShape::array($node, 'tags', DataOrigin::Input) : [],
+                        'partition_id' => $user->getPartitionId(),
                     ]);
 
                     $nodeIdMap[$nodeData['id']] = $investigationNode->record_id;
@@ -578,8 +627,8 @@ class InvestigationAIController extends BaseController
             $createdConnections = [];
             $skippedConnections = 0;
             foreach ($connections as $connData) {
-                $fromNodeId = $nodeIdMap[$connData['fromId']] ?? null;
-                $toNodeId = $nodeIdMap[$connData['toId']] ?? null;
+                $fromNodeId = $nodeIdMap[ArrayShape::string($connData, 'fromId', DataOrigin::Input)] ?? null;
+                $toNodeId = $nodeIdMap[ArrayShape::string($connData, 'toId', DataOrigin::Input)] ?? null;
 
                 if ($fromNodeId && $toNodeId) {
                     $connectionKey = $fromNodeId . '->' . $toNodeId;
@@ -598,7 +647,7 @@ class InvestigationAIController extends BaseController
                         'style' => 'solid',
                         'path_type' => 'curved',
                         'arrow_type' => 'forward',
-                        'partition_id' => $user->partition_id,
+                        'partition_id' => $user->getPartitionId(),
                     ]);
 
                     $existingConnectionSet[$connectionKey] = true;
@@ -619,6 +668,8 @@ class InvestigationAIController extends BaseController
                 'reusedNodes' => $reusedNodes,
                 'connections' => $createdConnections,
             ]);
+        } catch (HttpExceptionInterface|HttpResponseException|AuthenticationException|AuthorizationException|ValidationException|MalformedDataException $e) {
+            throw $e;
         } catch (\Exception $e) {
             Log::error('AI apply mind map failed', [
                 'error' => $e->getMessage(),
@@ -633,16 +684,16 @@ class InvestigationAIController extends BaseController
      * Create an entity from AI node data based on the node type.
      * Returns array with entity_type and entity_id, or null on failure.
      *
-     * @param array $nodeData The AI-generated node data
-     * @param mixed $user The current user
+     * @param array{content: string, type: string, description: string, startDate: string|null, endDate: string|null, ...} $nodeData The AI-generated node data (applyMindMap() validated it)
+     * @param IdentityUserContract $user The current user
      * @param string $investigationId The investigation record ID for source tracking
      * @return array{entity_type: string, entity_id: string}|null
      */
-    protected function createEntityFromNodeData(array $nodeData, $user, string $investigationId): ?array
+    protected function createEntityFromNodeData(array $nodeData, IdentityUserContract $user, string $investigationId): ?array
     {
-        $aiType = strtolower($nodeData['type'] ?? 'note');
-        $content = $nodeData['content'] ?? '';
-        $description = $nodeData['description'] ?? '';
+        $aiType = strtolower($nodeData['type']);
+        $content = $nodeData['content'];
+        $description = $nodeData['description'];
 
         // Map AI type to entity config, fallback to note
         $entityConfig = self::ENTITY_TYPE_MAP[$aiType] ?? self::ENTITY_TYPE_MAP['note'];
@@ -662,89 +713,48 @@ class InvestigationAIController extends BaseController
         try {
             $entity = new $modelClass();
 
-            // Set common fields based on entity type
+            // The columns each type's table has (checked against the schema 2026-11-29), set with
+            // forceFill() as the one-by-one assignments did (no $fillable filter). $entity is one
+            // of eight models here, so property writes could not be checked per model.
+            $owned = [
+                'partition_id' => $user->getPartitionId(),
+                'created_by' => $user->getRecordId(),
+                'source_plugin' => 'investigations-meta-app',
+                'source_record_id' => $investigationId,
+            ];
             switch ($entityType) {
                 case 'person':
                     // Parse name into first/last - simple split on first space
                     $nameParts = explode(' ', $content, 2);
-                    $entity->first_name = $nameParts[0];
-                    $entity->last_name = $nameParts[1] ?? $nameParts[0]; // Use first name as last if only one word
-                    $entity->notes = $description;
-                    $entity->partition_id = $user->partition_id;
-                    $entity->created_by = $user->record_id;
-                    $entity->source_plugin = 'investigations-meta-app';
-                    $entity->source_record_id = $investigationId;
-                    break;
-
-                case 'place':
-                    $entity->name = $content;
-                    $entity->description = $description;
-                    $entity->partition_id = $user->partition_id;
-                    $entity->created_by = $user->record_id;
-                    $entity->source_plugin = 'investigations-meta-app';
-                    $entity->source_record_id = $investigationId;
+                    $entity->forceFill($owned + [
+                        'first_name' => $nameParts[0],
+                        'last_name' => $nameParts[1] ?? $nameParts[0], // Use first name as last if only one word
+                        'notes' => $description,
+                    ]);
                     break;
 
                 case 'entity': // Organization
-                    $entity->name = $content;
-                    $entity->description = $description;
-                    $entity->entity_type = 'organization';
-                    $entity->partition_id = $user->partition_id;
-                    $entity->created_by = $user->record_id;
-                    $entity->source_plugin = 'investigations-meta-app';
-                    $entity->source_record_id = $investigationId;
+                    $entity->forceFill($owned + ['name' => $content, 'description' => $description, 'entity_type' => 'organization']);
                     break;
 
                 case 'event':
-                    $entity->title = $content;
-                    $entity->description = $description;
                     // Use AI-extracted dates if available, otherwise default to today
                     $today = now()->format('Y-m-d');
                     $startDate = !empty($nodeData['startDate']) ? $nodeData['startDate'] : $today;
                     $endDate = !empty($nodeData['endDate']) ? $nodeData['endDate'] : $startDate;
-                    $entity->start_date = $startDate;
-                    $entity->end_date = $endDate;
-                    $entity->partition_id = $user->partition_id;
-                    $entity->created_by = $user->record_id;
-                    $entity->source_plugin = 'investigations-meta-app';
-                    $entity->source_record_id = $investigationId;
+                    $entity->forceFill($owned + ['title' => $content, 'description' => $description, 'start_date' => $startDate, 'end_date' => $endDate]);
                     break;
 
+                case 'place':
                 case 'hypothesis':
-                    $entity->name = $content;
-                    $entity->description = $description;
-                    $entity->partition_id = $user->partition_id;
-                    $entity->created_by = $user->record_id;
-                    $entity->source_plugin = 'investigations-meta-app';
-                    $entity->source_record_id = $investigationId;
-                    break;
-
                 case 'motive':
-                    $entity->name = $content;
-                    $entity->description = $description;
-                    $entity->partition_id = $user->partition_id;
-                    $entity->created_by = $user->record_id;
-                    $entity->source_plugin = 'investigations-meta-app';
-                    $entity->source_record_id = $investigationId;
-                    break;
-
                 case 'inventory_object':
-                    $entity->name = $content;
-                    $entity->description = $description;
-                    $entity->partition_id = $user->partition_id;
-                    $entity->created_by = $user->record_id;
-                    $entity->source_plugin = 'investigations-meta-app';
-                    $entity->source_record_id = $investigationId;
+                    $entity->forceFill($owned + ['name' => $content, 'description' => $description]);
                     break;
 
                 case 'note':
                 default:
-                    $entity->title = $content;
-                    $entity->content = $description;
-                    $entity->partition_id = $user->partition_id;
-                    $entity->created_by = $user->record_id;
-                    $entity->source_plugin = 'investigations-meta-app';
-                    $entity->source_record_id = $investigationId;
+                    $entity->forceFill($owned + ['title' => $content, 'content' => $description]);
                     break;
             }
 
@@ -765,105 +775,91 @@ class InvestigationAIController extends BaseController
     }
 
     /**
-     * Extract content from an entity based on its type.
+     * What the AI gets for a node: its record's text when the caller may read that record
+     * (canUserAccessLinkedEntity, the rule show() masks nodes by), else "Restricted Entity" (the
+     * label show() gives such a node). Every node's record went to the AI before, and the
+     * summary / correlations it returned to a collaborator were built from the owner's private
+     * records.
+     *
      */
-    protected function extractEntityContent($entity, string $entityType): string
+    protected function nodeContentFor(InvestigationNode $node, IdentityUserContract $user): string
+    {
+        $plugin = $this->getPlugin();
+        if (! $plugin->canUserAccessLinkedEntity($node->entity_type, $node->entity_id, $user)) {
+            return 'Restricted Entity';
+        }
+        $entity = $plugin->resolveEntity($node->entity_type, $node->entity_id);
+
+        return $entity ? $this->extractEntityContent($entity, $node->entity_type) : ($node->label_override ?? 'Unknown');
+    }
+
+    /**
+     * Extract content from an entity based on its type: "<Label>: <value>" for each attribute
+     * the record has (EntityText: its value as text, whatever the model casts it to).
+     */
+    protected function extractEntityContent(BaseEntity $entity, string $entityType): string
     {
         $content = [];
+        $add = function (string $label, string $attribute) use ($entity, &$content): void {
+            $text = EntityText::of($entity, $attribute);
+            if ($text !== null) {
+                $content[] = $label === '' ? $text : "{$label}: {$text}";
+            }
+        };
 
         // Common fields
-        if (isset($entity->name)) {
-            $content[] = "Name: {$entity->name}";
-        }
-        if (isset($entity->title)) {
-            $content[] = "Title: {$entity->title}";
-        }
-        if (isset($entity->description)) {
-            $content[] = "Description: {$entity->description}";
-        }
-        if (isset($entity->content)) {
-            $content[] = "Content: {$entity->content}";
-        }
-        if (isset($entity->notes)) {
-            $content[] = "Notes: {$entity->notes}";
-        }
+        $add('Name', 'name');
+        $add('Title', 'title');
+        $add('Description', 'description');
+        $add('Content', 'content');
+        $add('Notes', 'notes');
 
         // Type-specific fields
         switch ($entityType) {
             case 'person':
-                if (isset($entity->first_name, $entity->last_name)) {
-                    $content[] = "Full Name: {$entity->first_name} {$entity->last_name}";
+                $firstName = EntityText::of($entity, 'first_name');
+                $lastName = EntityText::of($entity, 'last_name');
+                if ($firstName !== null && $lastName !== null) {
+                    $content[] = "Full Name: {$firstName} {$lastName}";
                 }
-                if (isset($entity->occupation)) {
-                    $content[] = "Occupation: {$entity->occupation}";
-                }
-                if (isset($entity->bio)) {
-                    $content[] = "Bio: {$entity->bio}";
-                }
+                $add('Occupation', 'occupation');
+                $add('Bio', 'bio');
                 break;
 
             case 'place':
-                if (isset($entity->address)) {
-                    $content[] = "Address: {$entity->address}";
-                }
-                if (isset($entity->city)) {
-                    $content[] = "City: {$entity->city}";
-                }
+                $add('Address', 'address');
+                $add('City', 'city');
                 break;
 
             case 'event':
-                if (isset($entity->event_date)) {
-                    $content[] = "Date: {$entity->event_date}";
-                }
-                if (isset($entity->location)) {
-                    $content[] = "Location: {$entity->location}";
-                }
+                $add('Date', 'event_date');
+                $add('Location', 'location');
                 break;
 
             case 'note':
             case 'blocknote':
-                if (isset($entity->body)) {
-                    $content[] = $entity->body;
-                }
+                $add('', 'body');
                 break;
 
             case 'file':
-                if (isset($entity->original_name)) {
-                    $content[] = "File: {$entity->original_name}";
-                }
-                if (isset($entity->file_type)) {
-                    $content[] = "Type: {$entity->file_type}";
-                }
+                $add('File', 'original_name');
+                $add('Type', 'file_type');
                 break;
 
             case 'hypothesis':
-                if (isset($entity->hypothesis)) {
-                    $content[] = "Hypothesis: {$entity->hypothesis}";
-                }
-                if (isset($entity->evidence)) {
-                    $content[] = "Evidence: {$entity->evidence}";
-                }
-                if (isset($entity->status)) {
-                    $content[] = "Status: {$entity->status}";
-                }
+                $add('Hypothesis', 'hypothesis');
+                $add('Evidence', 'evidence');
+                $add('Status', 'status');
                 break;
 
             case 'motive':
-                if (isset($entity->motive)) {
-                    $content[] = "Motive: {$entity->motive}";
-                }
+                $add('Motive', 'motive');
                 break;
 
             case 'task':
-                if (isset($entity->status)) {
-                    $content[] = "Status: {$entity->status}";
-                }
-                if (isset($entity->priority)) {
-                    $content[] = "Priority: {$entity->priority}";
-                }
-                if (isset($entity->due_date)) {
-                    $content[] = "Due: {$entity->due_date}";
-                }
+                $add('Status', 'status');
+                $add('Priority', 'priority');
+                $add('Due', 'due_date');
                 break;
         }
 
@@ -900,6 +896,8 @@ class InvestigationAIController extends BaseController
                 'user_message' => $e->userMessage,
             ]);
             return $this->errorResponse($e->userMessage, $e->isRetryable ? 503 : 400);
+        } catch (HttpExceptionInterface|HttpResponseException|AuthenticationException|AuthorizationException|ValidationException $e) {
+            throw $e;
         } catch (\Exception $e) {
             Log::error('Suggestion analysis failed', [
                 'error' => $e->getMessage(),
@@ -932,8 +930,9 @@ class InvestigationAIController extends BaseController
             }
 
             $investigation = $access['investigation'];
-            $keepNodeId = $request->input('keepNodeId');
-            $deleteNodeId = $request->input('deleteNodeId');
+            // strings: validated above
+            $keepNodeId = $request->string('keepNodeId')->toString();
+            $deleteNodeId = $request->string('deleteNodeId')->toString();
 
             // Verify both nodes exist in this investigation
             $keepNode = $investigation->nodes()->where('record_id', $keepNodeId)->first();
@@ -958,6 +957,8 @@ class InvestigationAIController extends BaseController
                 'transferredConnections' => $result['transferredConnections'],
                 'message' => 'Nodes merged successfully',
             ]);
+        } catch (HttpExceptionInterface|HttpResponseException|AuthenticationException|AuthorizationException|ValidationException $e) {
+            throw $e;
         } catch (\Exception $e) {
             Log::error('Accept duplicate suggestion failed', [
                 'error' => $e->getMessage(),
@@ -992,10 +993,11 @@ class InvestigationAIController extends BaseController
 
             $investigation = $access['investigation'];
             $user = $access['user'];
-            $fromNodeId = $request->input('fromNodeId');
-            $toNodeId = $request->input('toNodeId');
-            $relationshipType = $request->input('relationshipType', 'related_to');
-            $relationshipLabel = $request->input('relationshipLabel', 'Related To');
+            // strings: validated above (the two nullable ones fall back when empty)
+            $fromNodeId = $request->string('fromNodeId')->toString();
+            $toNodeId = $request->string('toNodeId')->toString();
+            $relationshipType = $request->filled('relationshipType') ? $request->string('relationshipType')->toString() : 'related_to';
+            $relationshipLabel = $request->filled('relationshipLabel') ? $request->string('relationshipLabel')->toString() : 'Related To';
 
             // Prevent self-connections
             if ($fromNodeId === $toNodeId) {
@@ -1039,13 +1041,15 @@ class InvestigationAIController extends BaseController
                 'style' => 'solid',
                 'path_type' => 'curved',
                 'arrow_type' => 'forward',
-                'partition_id' => $user->partition_id,
+                'partition_id' => $user->getPartitionId(),
             ]);
 
             return $this->successResponse([
                 'connection' => $connection->toArray(),
                 'message' => 'Connection created successfully',
             ]);
+        } catch (HttpExceptionInterface|HttpResponseException|AuthenticationException|AuthorizationException|ValidationException $e) {
+            throw $e;
         } catch (\Exception $e) {
             Log::error('Accept connection suggestion failed', [
                 'error' => $e->getMessage(),

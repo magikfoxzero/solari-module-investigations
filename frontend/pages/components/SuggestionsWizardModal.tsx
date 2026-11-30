@@ -3,6 +3,7 @@ import { X, Loader2, CheckCircle2, SkipForward, Square, Sparkles, AlertCircle, P
 import { DuplicateSuggestionView } from './DuplicateSuggestionView';
 import { ConnectionSuggestionView } from './ConnectionSuggestionView';
 import { useInvestigationsStore } from '@/modules/investigations/store';
+import { getErrorMessage } from '@/utils/errorUtils';
 import {
   analyzeSuggestions,
   acceptDuplicateSuggestion,
@@ -39,13 +40,6 @@ export function SuggestionsWizardModal({ isOpen, onClose }: SuggestionsWizardMod
     skipped: 0,
   });
 
-  // Start analysis when modal opens
-  useEffect(() => {
-    if (isOpen && currentInvestigation && state.status === 'idle') {
-      startAnalysis();
-    }
-  }, [isOpen, currentInvestigation]);
-
   // Reset state when modal closes
   useEffect(() => {
     if (!isOpen) {
@@ -81,10 +75,18 @@ export function SuggestionsWizardModal({ isOpen, onClose }: SuggestionsWizardMod
       setState(prev => ({
         ...prev,
         status: 'error',
-        error: err instanceof Error ? err.message : 'Failed to analyze suggestions',
+        error: getErrorMessage(err, 'Failed to analyze suggestions'),
       }));
     }
   }, [currentInvestigation]);
+
+  // Start analysis when modal opens. Runs once per opening: startAnalysis moves the status off
+  // 'idle' at once, and only closing the modal (the reset above) puts it back.
+  useEffect(() => {
+    if (isOpen && currentInvestigation && state.status === 'idle') {
+      void startAnalysis(); // catches its own errors (error state)
+    }
+  }, [isOpen, currentInvestigation, state.status, startAnalysis]);
 
   const currentSuggestion = state.suggestions[state.currentIndex];
   const isLastSuggestion = state.currentIndex >= state.suggestions.length - 1;
@@ -136,7 +138,7 @@ export function SuggestionsWizardModal({ isOpen, onClose }: SuggestionsWizardMod
       setState(prev => ({
         ...prev,
         status: 'ready',
-        error: err instanceof Error ? err.message : 'Failed to accept suggestion',
+        error: getErrorMessage(err, 'Failed to accept suggestion'),
       }));
     }
   }, [currentInvestigation, currentSuggestion, loadInvestigation, moveToNext]);
@@ -225,7 +227,7 @@ export function SuggestionsWizardModal({ isOpen, onClose }: SuggestionsWizardMod
               <p className="text-red-400 font-medium mb-2">Analysis Failed</p>
               <p className="text-sm text-space-400 text-center mb-4">{state.error}</p>
               <button
-                onClick={startAnalysis}
+                onClick={() => void startAnalysis()}
                 className="px-4 py-2 bg-space-700 hover:bg-space-600 rounded-lg text-sm font-medium transition-colors"
               >
                 Try Again
@@ -328,7 +330,7 @@ export function SuggestionsWizardModal({ isOpen, onClose }: SuggestionsWizardMod
                 Skip
               </button>
               <button
-                onClick={handleAccept}
+                onClick={() => void handleAccept()}
                 className="flex items-center gap-2 px-5 py-2 text-sm font-medium text-white bg-accent hover:bg-accent/90 rounded-lg transition-colors"
               >
                 <CheckCircle2 size={16} />

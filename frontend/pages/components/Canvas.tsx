@@ -99,6 +99,7 @@ export function Canvas({ containerRef: _containerRef }: CanvasProps) {
       svg.addEventListener('wheel', handleWheel, { passive: false });
       return () => svg.removeEventListener('wheel', handleWheel);
     }
+    return undefined;
   }, [handleWheel]);
 
   // Handle mouse down
@@ -205,7 +206,7 @@ export function Canvas({ containerRef: _containerRef }: CanvasProps) {
         const state = useInvestigationsStore.getState();
         if (state.selectedNodeIds.size > 0 || state.selectedConnectionId || state.selectedDrawingIds.size > 0) {
           e.preventDefault();
-          state.deleteSelected();
+          void state.deleteSelected(); // each per-item delete catches its own errors (rollback)
         }
       }
 

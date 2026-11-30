@@ -6,6 +6,7 @@ use NewSolari\Core\Entity\Traits\SoftDeletes;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Str;
+use NewSolari\Investigations\Support\StoredNumber;
 
 /**
  * InvestigationDrawing model - represents a freehand drawing/annotation on the canvas.
@@ -80,6 +81,9 @@ class InvestigationDrawing extends Model
         'deleted_by' => 'string',
     ];
 
+    /**
+     * @var array<string, string>
+     */
     protected $validations = [
         'record_id' => 'nullable|string|max:36',
         'partition_id' => 'sometimes|string|max:36|exists:identity_partitions,record_id',
@@ -158,6 +162,8 @@ class InvestigationDrawing extends Model
 
     /**
      * Get the investigation this drawing belongs to.
+     *
+     * @return BelongsTo<Investigation, $this>
      */
     public function investigation(): BelongsTo
     {
@@ -166,26 +172,28 @@ class InvestigationDrawing extends Model
 
     /**
      * Get the bounding box of this drawing.
+     *
+     * @return array{left: float, top: float, right: float, bottom: float, width: float, height: float}|null
      */
     public function getBoundsAttribute(): ?array
     {
-        $points = $this->points ?? [];
+        $points = $this->coordinates();
         if (empty($points)) {
             return null;
         }
 
         $minX = PHP_FLOAT_MAX;
         $minY = PHP_FLOAT_MAX;
-        $maxX = PHP_FLOAT_MIN;
-        $maxY = PHP_FLOAT_MIN;
+        // -PHP_FLOAT_MAX, not PHP_FLOAT_MIN: that is the smallest POSITIVE float, so a drawing
+        // entirely at negative coordinates had its right/bottom at ~0
+        $maxX = -PHP_FLOAT_MAX;
+        $maxY = -PHP_FLOAT_MAX;
 
         foreach ($points as $point) {
-            if (isset($point['x'], $point['y'])) {
-                $minX = min($minX, (float) $point['x']);
-                $minY = min($minY, (float) $point['y']);
-                $maxX = max($maxX, (float) $point['x']);
-                $maxY = max($maxY, (float) $point['y']);
-            }
+            $minX = min($minX, $point['x']);
+            $minY = min($minY, $point['y']);
+            $maxX = max($maxX, $point['x']);
+            $maxY = max($maxY, $point['y']);
         }
 
         if ($minX === PHP_FLOAT_MAX) {
@@ -204,6 +212,8 @@ class InvestigationDrawing extends Model
 
     /**
      * Get the center point of this drawing.
+     *
+     * @return array{x: float, y: float}|null
      */
     public function getCenterAttribute(): ?array
     {
@@ -232,6 +242,8 @@ class InvestigationDrawing extends Model
 
     /**
      * Get the visual properties for frontend rendering.
+     *
+     * @return array{tool: string, color: string, size: float, lineStyle: string|null, thickness: float|null, arrowType: string|null, strokeDashArray: string, text: string|null, zIndex: int}
      */
     public function getVisualPropertiesAttribute(): array
     {
@@ -286,19 +298,39 @@ class InvestigationDrawing extends Model
      */
     public function translate(float $dx, float $dy): bool
     {
-        $points = $this->points ?? [];
         $translated = [];
-
-        foreach ($points as $point) {
-            if (isset($point['x'], $point['y'])) {
-                $translated[] = [
-                    'x' => (float) $point['x'] + $dx,
-                    'y' => (float) $point['y'] + $dy,
-                ];
-            }
+        foreach ($this->coordinates() as $point) {
+            $translated[] = [
+                'x' => $point['x'] + $dx,
+                'y' => $point['y'] + $dy,
+            ];
         }
 
         $this->points = $translated;
         return $this->save();
+    }
+
+    /**
+     * The stored points as numbers. points is stored as the API validated it (storeDrawing,
+     * updateDrawing, batchUpdateDrawings: x and y `numeric`, so "12.5" too); an entry without
+     * both coordinates is left out, as before. A coordinate that is not a number is our data
+     * malformed (StoredNumber: a logged 500), not 0 or 1 as the (float) casts made it.
+     *
+     * @return list<array{x: float, y: float}>
+     */
+    public function coordinates(): array
+    {
+        $coordinates = [];
+        foreach ($this->points ?? [] as $i => $point) {
+            if (! is_array($point) || ! isset($point['x'], $point['y'])) {
+                continue;
+            }
+            $coordinates[] = [
+                'x' => StoredNumber::of($point, 'x', 0.0, "points.{$i}"),
+                'y' => StoredNumber::of($point, 'y', 0.0, "points.{$i}"),
+            ];
+        }
+
+        return $coordinates;
     }
 }

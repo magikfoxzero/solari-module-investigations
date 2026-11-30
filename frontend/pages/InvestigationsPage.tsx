@@ -6,6 +6,7 @@ import { InvestigationFormModal } from './components/InvestigationFormModal';
 import { useInvestigationsStore } from '@/modules/investigations/store';
 import { useFolderFilterStore } from '@/modules/folders/folderFilterStore';
 import { confirmAction } from '@/store/uiStore';
+import { toast } from '@/store/toastStore';
 import { exportInvestigations } from '../api';
 import type { Investigation, InvestigationStatus, InvestigationPriority } from '@/modules/investigations/types';
 import { useDebounce, useExport } from '@/hooks';
@@ -28,10 +29,10 @@ import {
   Folder,
 } from 'lucide-react';
 
-// Status configuration for display
+// Status configuration for display (and the status filter: an 'active' entry filtered on a
+// status no investigation has)
 const STATUS_CONFIG: Record<InvestigationStatus, { label: string; color: string; icon: React.ReactNode }> = {
   open: { label: 'Open', color: 'bg-blue-500/20 text-blue-400 border-blue-500/30', icon: <Clock size={14} /> },
-  active: { label: 'Active', color: 'bg-green-500/20 text-green-400 border-green-500/30', icon: <AlertCircle size={14} /> },
   in_progress: { label: 'In Progress', color: 'bg-cyan-500/20 text-cyan-400 border-cyan-500/30', icon: <AlertCircle size={14} /> },
   closed: { label: 'Closed', color: 'bg-gray-500/20 text-gray-400 border-gray-500/30', icon: <CheckCircle size={14} /> },
   archived: { label: 'Archived', color: 'bg-purple-500/20 text-purple-400 border-purple-500/30', icon: <XCircle size={14} /> },
@@ -83,9 +84,10 @@ export function InvestigationsPage() {
     }
   }, [debouncedSearch]);
 
-  // Use export hook
+  // Use export hook. No with_relations: the CSV has no node/connection columns, and asking for
+  // them only loaded every node and connection and lowered the export cap from 1000 to 500 rows.
   const { exporting, handleExport } = useExport(
-    () => exportInvestigations({ format: 'csv', with_relations: true }),
+    () => exportInvestigations({ format: 'csv' }),
     { resourceName: 'investigations' }
   );
 
@@ -96,7 +98,7 @@ export function InvestigationsPage() {
 
   // Load statistics on mount
   useEffect(() => {
-    loadStatistics();
+    void loadStatistics(); // catches its own errors
   }, [loadStatistics]);
 
   // Fetch investigations
@@ -114,15 +116,18 @@ export function InvestigationsPage() {
       params.folder_id = selectedFolderId;
     }
 
-    if (debouncedSearch) {
-      await searchInvestigations(debouncedSearch, currentPage, selectedFolderId || undefined);
-    } else {
-      await loadInvestigations(params);
+    const loaded = debouncedSearch
+      ? await searchInvestigations(debouncedSearch, currentPage, selectedFolderId || undefined)
+      : await loadInvestigations(params);
+    // The store reports a failed load only as `error`, which this page does not render: the
+    // list would just look empty.
+    if (!loaded) {
+      toast.error('Error', useInvestigationsStore.getState().error ?? 'Failed to load investigations');
     }
   }, [currentPage, pageSize, debouncedSearch, statusFilter, selectedFolderId, loadInvestigations, searchInvestigations]);
 
   useEffect(() => {
-    loadData();
+    void loadData(); // the store's list actions catch their own errors
   }, [loadData]);
 
   // Filter investigations by priority (client-side since API doesn't support it)
@@ -162,7 +167,11 @@ export function InvestigationsPage() {
 
     setDeletingId(investigation.record_id);
     try {
-      await deleteInvestigation(investigation.record_id);
+      // The store reports a failure only as `error`, which this page does not show (and the
+      // reload below clears): say it here, as the canvas page does.
+      if (!(await deleteInvestigation(investigation.record_id))) {
+        toast.error('Delete failed', 'Failed to delete investigation. Please try again.');
+      }
       await loadData();
       await loadStatistics();
     } finally {
@@ -207,7 +216,7 @@ export function InvestigationsPage() {
           </div>
           <div className="flex gap-3">
             <button
-              onClick={handleExport}
+              onClick={() => void handleExport()}
               disabled={exporting}
               className="flex items-center gap-2 px-4 py-2 bg-space-700 hover:bg-space-600 rounded-lg transition-colors disabled:opacity-50"
             >
@@ -448,7 +457,7 @@ export function InvestigationsPage() {
                           <LayoutGrid size={18} className="text-accent" />
                         </Link>
                         <button
-                          onClick={() => handleDeleteInvestigation(investigation)}
+                          onClick={() => void handleDeleteInvestigation(investigation)}
                           disabled={deletingId === investigation.record_id}
                           className="p-2 hover:bg-red-500/20 rounded-lg transition-colors disabled:opacity-50"
                           title="Delete Investigation"

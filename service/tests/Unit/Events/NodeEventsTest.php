@@ -161,19 +161,32 @@ class NodeEventsTest extends TestCase
         $this->assertEquals('node.updated', $event->broadcastAs());
     }
 
-    /** @test */
-    public function node_updated_event_broadcasts_with_correct_data()
+    /**
+     * @test
+     *
+     * REST masks notes/tags/label for nodes whose linked entity the viewer can't access
+     * (MetaAppBase::getVisibleNodesForUser); the broadcast goes to every canvas subscriber
+     * unmasked, so it carries ids and geometry only and clients refetch the node over REST.
+     */
+    public function node_updated_event_broadcasts_ids_and_geometry_only()
     {
         $this->node->label_override = 'New Label';
         $this->node->notes = 'Updated notes';
+        $this->node->tags = ['secret-tag'];
         $this->node->save();
 
         $event = new NodeUpdated($this->node, $this->user);
         $data = $event->broadcastWith();
 
         $this->assertArrayHasKey('node', $data);
-        $this->assertEquals('New Label', $data['node']['label_override']);
-        $this->assertEquals('Updated notes', $data['node']['notes']);
+        $this->assertSame($this->node->record_id, $data['node']['record_id']);
+        $this->assertEquals(100.0, $data['node']['x']);
+        foreach (['label_override', 'notes', 'tags', 'style'] as $field) {
+            $this->assertArrayNotHasKey($field, $data['node'], "node.updated must not broadcast {$field}");
+        }
+        $this->assertStringNotContainsString('Updated notes', json_encode($data));
+        $this->assertStringNotContainsString('secret-tag', json_encode($data));
+        $this->assertStringNotContainsString('New Label', json_encode($data));
     }
 
     /** @test */
@@ -212,7 +225,7 @@ class NodeEventsTest extends TestCase
     }
 
     /** @test */
-    public function node_added_event_includes_all_node_properties()
+    public function node_added_event_carries_geometry_but_no_entity_details()
     {
         $node = InvestigationNode::create([
             'investigation_id' => $this->investigation->record_id,
@@ -241,11 +254,10 @@ class NodeEventsTest extends TestCase
         $this->assertEquals(200.0, $data['node']['width']);
         $this->assertEquals(100.0, $data['node']['height']);
         $this->assertEquals(5, $data['node']['z_index']);
-        $this->assertEquals(['backgroundColor' => '#ff0000'], $data['node']['style']);
-        $this->assertEquals('Custom Label', $data['node']['label_override']);
-        $this->assertEquals('Some notes', $data['node']['notes']);
-        $this->assertEquals(['tag1', 'tag2'], $data['node']['tags']);
-        $this->assertTrue($data['node']['is_pinned']);
-        $this->assertFalse($data['node']['is_collapsed']);
+        foreach (['style', 'label_override', 'notes', 'tags', 'is_pinned', 'is_collapsed'] as $field) {
+            $this->assertArrayNotHasKey($field, $data['node'], "node.added must not broadcast {$field}");
+        }
+        $this->assertStringNotContainsString('Some notes', json_encode($data));
+        $this->assertStringNotContainsString('Custom Label', json_encode($data));
     }
 }

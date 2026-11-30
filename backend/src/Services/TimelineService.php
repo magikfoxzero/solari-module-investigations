@@ -5,6 +5,9 @@ namespace NewSolari\Investigations\Services;
 use NewSolari\Core\Contracts\IdentityUserContract;
 use NewSolari\Investigations\InvestigationsPlugin;
 use NewSolari\Investigations\Models\Investigation;
+use NewSolari\Core\Support\ArrayShape;
+use NewSolari\Investigations\Support\EntityText;
+use NewSolari\Investigations\Support\StoredNumber;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
 
@@ -16,6 +19,11 @@ use Illuminate\Support\Collection;
  * - Sorting events chronologically
  * - Calculating date ranges
  * - Supporting timeline zoom levels
+ *
+ * The nodes are getVisibleNodesForUser()'s arrays of our stored nodes: read with ArrayShape
+ * (DataOrigin::Internal), so a malformed one is a logged 500.
+ *
+ * @phpstan-type TimelineEvent array{node_id: string, entity_type: string, entity_id: string, date: string, date_field: string, label: string, x: float|null, y: float|null}
  */
 class TimelineService
 {
@@ -31,17 +39,23 @@ class TimelineService
      *
      * @param Investigation $investigation The investigation to extract events from
      * @param IdentityUserContract $user The user requesting the data (for access filtering)
-     * @return array Timeline data including events, count, and date range
+     * @return array{events: list<TimelineEvent>, count: int, date_range: array{min: string|null, max: string|null, span_days: float|int}} Timeline data including events, count, and date range
      */
     public function extractTimeline(Investigation $investigation, IdentityUserContract $user): array
     {
         $timelineDateFields = $this->plugin->getTimelineDateFields();
         $events = [];
 
-        // Get visible nodes for this user
+        // Every node with its access flag (getVisibleNodesForUser masks, it does not filter):
+        // only records the user may read give events. extractEventsFromNode() resolves the
+        // record and copies its title and dates, so a restricted node put the owner's private
+        // event on a collaborator's timeline.
         $visibleNodes = $this->plugin->getVisibleNodesForUser($investigation->nodes, $user);
 
         foreach ($visibleNodes as $node) {
+            if (empty($node['can_access'])) {
+                continue;
+            }
             $nodeEvents = $this->extractEventsFromNode($node, $timelineDateFields);
             $events = array_merge($events, $nodeEvents);
         }
@@ -62,15 +76,15 @@ class TimelineService
     /**
      * Extract timeline events from a single node.
      *
-     * @param array $node The node data
-     * @param array $timelineDateFields Mapping of entity types to date fields
-     * @return array Events extracted from this node
+     * @param array<string, mixed> $node The node data
+     * @param array<string, list<string>> $timelineDateFields Mapping of entity types to date fields
+     * @return list<TimelineEvent>
      */
     protected function extractEventsFromNode(array $node, array $timelineDateFields): array
     {
         $events = [];
-        $entityType = $node['entity_type'];
-        $entityId = $node['entity_id'];
+        $entityType = ArrayShape::string($node, 'entity_type');
+        $entityId = ArrayShape::string($node, 'entity_id');
 
         // Get date fields for this entity type
         $dateFields = $timelineDateFields[$entityType] ?? [];
@@ -86,21 +100,23 @@ class TimelineService
 
         // Extract timeline dates
         foreach ($dateFields as $field) {
-            $dateValue = $entity->$field ?? null;
-            if ($dateValue) {
-                $dateString = $this->formatDate($dateValue);
-
-                $events[] = [
-                    'node_id' => $node['record_id'],
-                    'entity_type' => $entityType,
-                    'entity_id' => $entityId,
-                    'date' => $dateString,
-                    'date_field' => $field,
-                    'label' => $node['label_override'] ?? $entity->name ?? $entity->title ?? 'Unknown',
-                    'x' => $node['x'],
-                    'y' => $node['y'],
-                ];
+            $dateValue = isset($entity->{$field}) ? $entity->getAttribute($field) : null;
+            // a date cast gives a Carbon, a text column a string; anything else is no date
+            if (! $dateValue || ! ($dateValue instanceof \DateTimeInterface || is_string($dateValue) || is_int($dateValue) || is_float($dateValue))) {
+                continue;
             }
+
+            $events[] = [
+                'node_id' => ArrayShape::string($node, 'record_id'),
+                'entity_type' => $entityType,
+                'entity_id' => $entityId,
+                'date' => $this->formatDate($dateValue),
+                'date_field' => $field,
+                'label' => ArrayShape::stringOrNull($node, 'label_override')
+                    ?? EntityText::of($entity, 'name') ?? EntityText::of($entity, 'title') ?? 'Unknown',
+                'x' => StoredNumber::orNull($node, 'x'),
+                'y' => StoredNumber::orNull($node, 'y'),
+            ];
         }
 
         return $events;
@@ -109,13 +125,14 @@ class TimelineService
     /**
      * Format a date value to ISO8601 string.
      *
-     * @param mixed $dateValue The date value to format
+     * @param \DateTimeInterface|string|int|float $dateValue The date value to format
      * @return string ISO8601 formatted date string
      */
-    protected function formatDate($dateValue): string
+    protected function formatDate(\DateTimeInterface|string|int|float $dateValue): string
     {
-        if ($dateValue instanceof Carbon || $dateValue instanceof \DateTime) {
-            return $dateValue->toIso8601String();
+        if ($dateValue instanceof \DateTimeInterface) {
+            // Carbon::instance: a plain \DateTime has no toIso8601String()
+            return Carbon::instance($dateValue)->toIso8601String();
         }
 
         // Try to parse as Carbon if it's a string
@@ -133,8 +150,8 @@ class TimelineService
     /**
      * Calculate the date range from a list of events.
      *
-     * @param array $events Sorted array of events
-     * @return array Date range with min and max
+     * @param list<TimelineEvent> $events Sorted array of events
+     * @return array{min: string|null, max: string|null, span_days: float|int}
      */
     protected function calculateDateRange(array $events): array
     {
@@ -169,9 +186,9 @@ class TimelineService
     /**
      * Group timeline events by time period for zoom levels.
      *
-     * @param array $events The events to group
+     * @param list<TimelineEvent> $events The events to group
      * @param string $period The period to group by (day, week, month, year)
-     * @return array Grouped events
+     * @return list<array{period: string, start_date: string, end_date: string, events: list<TimelineEvent>, count: int}> Grouped events
      */
     public function groupEventsByPeriod(array $events, string $period = 'day'): array
     {
@@ -241,10 +258,10 @@ class TimelineService
     /**
      * Filter events by date range.
      *
-     * @param array $events The events to filter
+     * @param list<TimelineEvent> $events The events to filter
      * @param string|null $startDate Start date (ISO8601)
      * @param string|null $endDate End date (ISO8601)
-     * @return array Filtered events
+     * @return list<TimelineEvent>
      */
     public function filterByDateRange(array $events, ?string $startDate = null, ?string $endDate = null): array
     {
@@ -277,10 +294,10 @@ class TimelineService
      * Get timeline positions for nodes based on their dates.
      * This can be used to position nodes on a timeline layout.
      *
-     * @param array $events The timeline events
+     * @param list<TimelineEvent> $events The timeline events
      * @param float $startX Starting X position
      * @param float $endX Ending X position
-     * @return array Node positions keyed by node_id
+     * @return array<array-key, float> x position by node id
      */
     public function calculateTimelinePositions(array $events, float $startX = 50, float $endX = 1000): array
     {
@@ -291,7 +308,9 @@ class TimelineService
         $positions = [];
         $dateRange = $this->calculateDateRange($events);
 
-        if (!$dateRange['min'] || !$dateRange['max'] || $dateRange['span_days'] === 0) {
+        // span_days is Carbon 3's diffInDays(), a float: `=== 0` never held for events on one day,
+        // and the ratio below divided by 0.0 (DivisionByZeroError, not caught as an Exception)
+        if (!$dateRange['min'] || !$dateRange['max'] || $dateRange['span_days'] <= 0) {
             // All events on same day, space evenly
             $spacing = ($endX - $startX) / max(1, count($events) - 1);
             foreach ($events as $index => $event) {

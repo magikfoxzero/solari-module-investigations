@@ -2,7 +2,9 @@
 
 namespace NewSolari\Investigations\Services;
 
+use NewSolari\Core\Support\ArrayShape;
 use NewSolari\Investigations\Models\Investigation;
+use NewSolari\Investigations\Support\StoredNumber;
 
 /**
  * Service for calculating node positions using various layout algorithms.
@@ -14,12 +16,23 @@ use NewSolari\Investigations\Models\Investigation;
  * - Timeline: Horizontal arrangement by date/order
  * - Force-directed: Physics simulation with spring forces
  * - Freeform: Preserves existing positions
+ *
+ * Node arrays are our stored nodes (their x/y/width/height read with StoredNumber, a logged 500
+ * if malformed); options are the caller's validated numbers.
+ *
+ * @phpstan-type LayoutNode array{record_id: string, ...<string, mixed>}
+ * @phpstan-type LayoutConnection array{from_node_id: string, to_node_id: string, ...<string, mixed>}
+ * @phpstan-type Position array{x: float, y: float}
+ * @phpstan-type SizedPosition array{x: float, y: float, width: float, height: float}
+ * @phpstan-type Bounds array{minX: float, minY: float, maxX: float, maxY: float, width: float, height: float}
  */
 class LayoutService
 {
     /**
      * Default layout parameters.
      * Minimum gap ensures nodes never touch.
+     *
+     * @var array<string, float>
      */
     protected array $defaults = [
         'padding' => 50.0,
@@ -35,10 +48,10 @@ class LayoutService
      * Calculate node positions based on layout algorithm.
      *
      * @param string $layoutType The layout algorithm to use
-     * @param array $nodes Array of node data
-     * @param array $connections Array of connection data
-     * @param array $options Layout options (padding, node_width, etc.)
-     * @return array Node positions keyed by record_id
+     * @param list<LayoutNode> $nodes Array of node data
+     * @param list<LayoutConnection> $connections Array of connection data
+     * @param array<string, float> $options Layout options (optionNames(): padding, node_width, etc.)
+     * @return array<string, Position> Node positions keyed by record_id
      */
     public function calculateLayout(string $layoutType, array $nodes, array $connections, array $options = []): array
     {
@@ -48,10 +61,10 @@ class LayoutService
 
         // Merge options with defaults
         $opts = array_merge($this->defaults, $options);
-        $padding = (float) $opts['padding'];
-        $nodeWidth = (float) $opts['node_width'];
-        $nodeHeight = (float) $opts['node_height'];
-        $spacing = (float) $opts['spacing'];
+        $padding = $opts['padding'];
+        $nodeWidth = $opts['node_width'];
+        $nodeHeight = $opts['node_height'];
+        $spacing = $opts['spacing'];
 
         return match ($layoutType) {
             Investigation::LAYOUT_GRID => $this->calculateGridLayout($nodes, $nodeWidth, $nodeHeight, $spacing, $padding),
@@ -65,14 +78,17 @@ class LayoutService
 
     /**
      * Preserve existing node positions (freeform layout).
+     *
+     * @param list<LayoutNode> $nodes
+     * @return array<string, Position>
      */
     public function preservePositions(array $nodes): array
     {
         $positions = [];
         foreach ($nodes as $node) {
             $positions[$node['record_id']] = [
-                'x' => (float) ($node['x'] ?? 0),
-                'y' => (float) ($node['y'] ?? 0),
+                'x' => StoredNumber::of($node, 'x', 0.0),
+                'y' => StoredNumber::of($node, 'y', 0.0),
             ];
         }
         return $positions;
@@ -81,6 +97,9 @@ class LayoutService
     /**
      * Calculate grid layout positions.
      * Arranges nodes in a square grid pattern with guaranteed minimum gap.
+     *
+     * @param list<LayoutNode> $nodes
+     * @return array<string, Position>
      */
     public function calculateGridLayout(
         array $nodes,
@@ -118,6 +137,10 @@ class LayoutService
     /**
      * Calculate hierarchical layout positions.
      * Places nodes in levels based on connection depth using BFS.
+     *
+     * @param list<LayoutNode> $nodes
+     * @param list<LayoutConnection> $connections
+     * @return array<string, Position>
      */
     public function calculateHierarchicalLayout(
         array $nodes,
@@ -183,7 +206,7 @@ class LayoutService
         // Add unvisited nodes to the last level
         foreach ($nodes as $node) {
             if (!isset($visited[$node['record_id']])) {
-                $maxLevel = empty($levels) ? 0 : max(array_keys($levels));
+                $maxLevel = max(array_keys($levels)); // the BFS always placed a root at level 0
                 $levels[$maxLevel][] = $node['record_id'];
             }
         }
@@ -214,6 +237,10 @@ class LayoutService
      * Calculate radial layout positions.
      * Places nodes in concentric circles from a center node.
      * Uses BFS to organize nodes by connection depth from center.
+     *
+     * @param list<LayoutNode> $nodes
+     * @param list<LayoutConnection> $connections
+     * @return array<string, Position>
      */
     public function calculateRadialLayout(
         array $nodes,
@@ -256,10 +283,8 @@ class LayoutService
             }
         }
 
-        // Default to first node if no connections
-        if ($centerNode === null) {
-            $centerNode = $nodes[0]['record_id'];
-        }
+        // ($nodes is not empty, so the loop above always picked one: the node with the most
+        // connections, else the first)
 
         // If only one node, place at center
         if ($nodeCount === 1) {
@@ -296,7 +321,7 @@ class LayoutService
         // Add any unvisited nodes to the last ring
         foreach ($nodes as $node) {
             if (!isset($visited[$node['record_id']])) {
-                $maxRing = empty($rings) ? 0 : max(array_keys($rings));
+                $maxRing = max(array_keys($rings)); // the BFS always placed the center in ring 0
                 $rings[$maxRing + 1][] = $node['record_id'];
             }
         }
@@ -339,6 +364,9 @@ class LayoutService
     /**
      * Calculate timeline layout positions.
      * Arranges nodes horizontally with guaranteed minimum gap.
+     *
+     * @param list<LayoutNode> $nodes
+     * @return array<string, Position>
      */
     public function calculateTimelineLayout(
         array $nodes,
@@ -370,6 +398,11 @@ class LayoutService
      * 2. No node overlapping
      * 3. Minimal connection crossings
      * 4. Separate constellations for disconnected components
+     *
+     * @param list<LayoutNode> $nodes
+     * @param list<LayoutConnection> $connections
+     * @param array<string, float> $options
+     * @return array<string, Position>
      */
     public function calculateForceDirectedLayout(
         array $nodes,
@@ -384,8 +417,8 @@ class LayoutService
         }
 
         // Node dimensions
-        $nodeWidth = (float) ($options['node_width'] ?? 200);
-        $nodeHeight = (float) ($options['node_height'] ?? 100);
+        $nodeWidth = $options['node_width'] ?? 200.0;
+        $nodeHeight = $options['node_height'] ?? 100.0;
         $minGap = 50.0; // Comfortable gap between nodes
 
         // Build adjacency data
@@ -470,7 +503,9 @@ class LayoutService
     /**
      * Find connected components in the graph using BFS.
      *
-     * @return array Array of arrays, each containing node IDs in a component
+     * @return list<list<string>> Array of arrays, each containing node IDs in a component
+     * @param list<LayoutNode> $nodes
+     * @param array<string, list<string>> $adjacency
      */
     protected function findConnectedComponents(array $nodes, array $adjacency): array
     {
@@ -514,6 +549,10 @@ class LayoutService
 
     /**
      * Layout a single connected component using force-directed algorithm.
+     *
+     * @param list<LayoutNode> $nodes
+     * @param list<LayoutConnection> $connections
+     * @return array<string, SizedPosition>
      */
     protected function layoutSingleComponent(
         array $nodes,
@@ -534,8 +573,8 @@ class LayoutService
                 $nodes[0]['record_id'] => [
                     'x' => 0.0,
                     'y' => 0.0,
-                    'width' => (float) ($nodes[0]['width'] ?? $nodeWidth),
-                    'height' => (float) ($nodes[0]['height'] ?? $nodeHeight),
+                    'width' => StoredNumber::of($nodes[0], 'width', $nodeWidth),
+                    'height' => StoredNumber::of($nodes[0], 'height', $nodeHeight),
                 ]
             ];
         }
@@ -598,8 +637,8 @@ class LayoutService
                 'y' => $y,
                 'dx' => 0.0,
                 'dy' => 0.0,
-                'width' => (float) ($node['width'] ?? $nodeWidth),
-                'height' => (float) ($node['height'] ?? $nodeHeight),
+                'width' => StoredNumber::of($node, 'width', $nodeWidth),
+                'height' => StoredNumber::of($node, 'height', $nodeHeight),
             ];
             $placed++;
         }
@@ -720,6 +759,10 @@ class LayoutService
 
             $temperature *= $cooling;
 
+            // False positive: PHPStan stops widening the loop's float range after a few passes
+            // (it infers >= 81.45 = 100 * 0.95^4). $width >= 800, so the temperature starts at
+            // >= 100 and is 100 * 0.95^k after k passes: below 0.5 from k = 104, of 400.
+            // @phpstan-ignore smaller.alwaysFalse
             if ($temperature < 0.5) {
                 break;
             }
@@ -733,6 +776,10 @@ class LayoutService
 
     /**
      * Calculate bounding box for a component.
+     *
+     * @param array<string, array{x: float, y: float, width?: float, height?: float}> $positions sizes default to $defaultWidth / $defaultHeight
+     * @param list<LayoutNode> $nodes
+     * @return Bounds
      */
     protected function calculateComponentBounds(
         array $positions,
@@ -742,8 +789,10 @@ class LayoutService
     ): array {
         $minX = PHP_FLOAT_MAX;
         $minY = PHP_FLOAT_MAX;
-        $maxX = PHP_FLOAT_MIN;
-        $maxY = PHP_FLOAT_MIN;
+        // -PHP_FLOAT_MAX, not PHP_FLOAT_MIN: that is the smallest POSITIVE float, so the bounds
+        // of anything entirely at negative coordinates ended at ~0
+        $maxX = -PHP_FLOAT_MAX;
+        $maxY = -PHP_FLOAT_MAX;
 
         foreach ($nodes as $node) {
             $id = $node['record_id'];
@@ -773,6 +822,10 @@ class LayoutService
     /**
      * Arrange multiple components so they don't overlap.
      * Uses a simple row-based packing algorithm.
+     *
+     * @param array<int, array<string, SizedPosition>> $componentPositions
+     * @param array<int, Bounds> $componentBounds
+     * @return array<string, Position>
      */
     protected function arrangeComponents(
         array $componentPositions,
@@ -790,6 +843,9 @@ class LayoutService
         if ($numComponents === 1) {
             $compPositions = reset($componentPositions);
             $bounds = reset($componentBounds);
+            if ($bounds === false) {
+                return $allPositions; // one component without bounds: nothing to place
+            }
 
             foreach ($compPositions as $nodeId => $pos) {
                 $allPositions[$nodeId] = [
@@ -853,6 +909,9 @@ class LayoutService
      * Post-processing to enforce minimum gap between all nodes.
      * Uses iterative axis-aligned separation to push overlapping nodes apart.
      * Runs until no overlaps remain.
+     *
+     * @param array<string, SizedPosition> $nodePositions
+     * @param list<LayoutNode> $nodes
      */
     protected function enforceMinimumGap(array &$nodePositions, array $nodes, float $minGap): void
     {
@@ -869,16 +928,18 @@ class LayoutService
 
                     $id2 = $node2['record_id'];
 
-                    // Get current positions and dimensions
-                    $x1 = $nodePositions[$id1]['x'];
-                    $y1 = $nodePositions[$id1]['y'];
-                    $w1 = $nodePositions[$id1]['width'];
-                    $h1 = $nodePositions[$id1]['height'];
+                    // Get current positions and dimensions (copies, written back below)
+                    $p1 = $nodePositions[$id1];
+                    $p2 = $nodePositions[$id2];
+                    $x1 = $p1['x'];
+                    $y1 = $p1['y'];
+                    $w1 = $p1['width'];
+                    $h1 = $p1['height'];
 
-                    $x2 = $nodePositions[$id2]['x'];
-                    $y2 = $nodePositions[$id2]['y'];
-                    $w2 = $nodePositions[$id2]['width'];
-                    $h2 = $nodePositions[$id2]['height'];
+                    $x2 = $p2['x'];
+                    $y2 = $p2['y'];
+                    $w2 = $p2['width'];
+                    $h2 = $p2['height'];
 
                     // Calculate required separation on each axis
                     // Node 1 right edge + gap should be <= Node 2 left edge (or vice versa)
@@ -912,23 +973,25 @@ class LayoutService
                         // Push horizontally
                         $pushAmount = ($pushNeededX / 2) + 1;
                         if ($centerX1 < $centerX2) {
-                            $nodePositions[$id1]['x'] -= $pushAmount;
-                            $nodePositions[$id2]['x'] += $pushAmount;
+                            $p1['x'] -= $pushAmount;
+                            $p2['x'] += $pushAmount;
                         } else {
-                            $nodePositions[$id1]['x'] += $pushAmount;
-                            $nodePositions[$id2]['x'] -= $pushAmount;
+                            $p1['x'] += $pushAmount;
+                            $p2['x'] -= $pushAmount;
                         }
                     } else {
                         // Push vertically
                         $pushAmount = ($pushNeededY / 2) + 1;
                         if ($centerY1 < $centerY2) {
-                            $nodePositions[$id1]['y'] -= $pushAmount;
-                            $nodePositions[$id2]['y'] += $pushAmount;
+                            $p1['y'] -= $pushAmount;
+                            $p2['y'] += $pushAmount;
                         } else {
-                            $nodePositions[$id1]['y'] += $pushAmount;
-                            $nodePositions[$id2]['y'] -= $pushAmount;
+                            $p1['y'] += $pushAmount;
+                            $p2['y'] -= $pushAmount;
                         }
                     }
+                    $nodePositions[$id1] = $p1;
+                    $nodePositions[$id2] = $p2;
                 }
             }
 
@@ -940,19 +1003,25 @@ class LayoutService
 
     /**
      * Calculate canvas bounds from nodes and drawings.
+     *
+     * @param array<int, array<string, mixed>> $nodes
+     * @param array<int, array<string, mixed>> $drawings
+     * @return array{left: float|int, top: float|int, right: float|int, bottom: float|int, width: float|int, height: float|int}
      */
     public function calculateCanvasBounds(array $nodes, array $drawings = []): array
     {
         $minX = PHP_FLOAT_MAX;
         $minY = PHP_FLOAT_MAX;
-        $maxX = PHP_FLOAT_MIN;
-        $maxY = PHP_FLOAT_MIN;
+        // -PHP_FLOAT_MAX, not PHP_FLOAT_MIN: that is the smallest POSITIVE float, so the bounds
+        // of anything entirely at negative coordinates ended at ~0
+        $maxX = -PHP_FLOAT_MAX;
+        $maxY = -PHP_FLOAT_MAX;
 
-        foreach ($nodes as $node) {
-            $x = (float) ($node['x'] ?? 0);
-            $y = (float) ($node['y'] ?? 0);
-            $width = (float) ($node['width'] ?? 200);
-            $height = (float) ($node['height'] ?? 100);
+        foreach ($nodes as $i => $node) {
+            $x = StoredNumber::of($node, 'x', 0.0, "nodes.{$i}");
+            $y = StoredNumber::of($node, 'y', 0.0, "nodes.{$i}");
+            $width = StoredNumber::of($node, 'width', 200.0, "nodes.{$i}");
+            $height = StoredNumber::of($node, 'height', 100.0, "nodes.{$i}");
 
             $minX = min($minX, $x);
             $minY = min($minY, $y);
@@ -960,12 +1029,14 @@ class LayoutService
             $maxY = max($maxY, $y + $height);
         }
 
-        foreach ($drawings as $drawing) {
-            if (isset($drawing['bounds'])) {
-                $minX = min($minX, $drawing['bounds']['left'] ?? $minX);
-                $minY = min($minY, $drawing['bounds']['top'] ?? $minY);
-                $maxX = max($maxX, $drawing['bounds']['right'] ?? $maxX);
-                $maxY = max($maxY, $drawing['bounds']['bottom'] ?? $maxY);
+        // a drawing's bounds: InvestigationDrawing::getBoundsAttribute(), null for no points
+        foreach ($drawings as $i => $drawing) {
+            $bounds = ArrayShape::objectOrNull($drawing, 'bounds');
+            if ($bounds !== null) {
+                $minX = min($minX, StoredNumber::of($bounds, 'left', $minX, "drawings.{$i}.bounds"));
+                $minY = min($minY, StoredNumber::of($bounds, 'top', $minY, "drawings.{$i}.bounds"));
+                $maxX = max($maxX, StoredNumber::of($bounds, 'right', $maxX, "drawings.{$i}.bounds"));
+                $maxY = max($maxY, StoredNumber::of($bounds, 'bottom', $maxY, "drawings.{$i}.bounds"));
             }
         }
 
@@ -992,7 +1063,19 @@ class LayoutService
     }
 
     /**
+     * The options calculateLayout() takes (each a number).
+     *
+     * @return list<string>
+     */
+    public function optionNames(): array
+    {
+        return array_keys($this->defaults);
+    }
+
+    /**
      * Get valid layout types.
+     *
+     * @return list<string>
      */
     public function getValidLayoutTypes(): array
     {

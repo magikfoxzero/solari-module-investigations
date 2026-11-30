@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Str;
+use NewSolari\Investigations\Support\EntityText;
 
 /**
  * InvestigationNode model - represents an entity placed on the investigation canvas.
@@ -92,6 +93,9 @@ class InvestigationNode extends Model
         'deleted_by' => 'string',
     ];
 
+    /**
+     * @var array<string, string>
+     */
     protected $validations = [
         'record_id' => 'nullable|string|max:36',
         'partition_id' => 'sometimes|string|max:36|exists:identity_partitions,record_id',
@@ -159,6 +163,8 @@ class InvestigationNode extends Model
 
     /**
      * Get the investigation this node belongs to.
+     *
+     * @return BelongsTo<Investigation, $this>
      */
     public function investigation(): BelongsTo
     {
@@ -167,6 +173,8 @@ class InvestigationNode extends Model
 
     /**
      * Get connections where this node is the source.
+     *
+     * @return HasMany<InvestigationConnection, $this>
      */
     public function outgoingConnections(): HasMany
     {
@@ -175,6 +183,8 @@ class InvestigationNode extends Model
 
     /**
      * Get connections where this node is the target.
+     *
+     * @return HasMany<InvestigationConnection, $this>
      */
     public function incomingConnections(): HasMany
     {
@@ -186,17 +196,16 @@ class InvestigationNode extends Model
      */
     public function resolveEntity(): ?BaseEntity
     {
-        $registry = EntityTypeRegistry::where('type_key', $this->entity_type)->first();
-        if (! $registry || ! $registry->model_class) {
+        // registry class if it exists here, else the installed modules' morph map (the registry
+        // is empty or stale; see EntityTypeRegistry::resolveModelClass)
+        $modelClass = EntityTypeRegistry::resolveModelClass($this->entity_type);
+        if (! $modelClass) {
             return null;
         }
+        // resolveModelClass() returns a plain string, so find() is untyped: only an entity counts
+        $entity = $modelClass::find($this->entity_id);
 
-        $modelClass = $registry->model_class;
-        if (! class_exists($modelClass)) {
-            return null;
-        }
-
-        return $modelClass::find($this->entity_id);
+        return $entity instanceof BaseEntity ? $entity : null;
     }
 
     /**
@@ -217,24 +226,28 @@ class InvestigationNode extends Model
 
         // For people, use full_name accessor (includes prefix, first, middle, last, suffix)
         if ($this->entity_type === 'person') {
-            if (! empty($entity->full_name)) {
-                return $this->truncateLabel($entity->full_name);
+            $fullName = EntityText::filled($entity, 'full_name');
+            if ($fullName !== null) {
+                return $this->truncateLabel($fullName);
             }
             // Fallback to first + last name if full_name not available
-            if (! empty($entity->first_name) || ! empty($entity->last_name)) {
-                return $this->truncateLabel(trim(($entity->first_name ?? '') . ' ' . ($entity->last_name ?? '')));
+            $firstName = EntityText::filled($entity, 'first_name');
+            $lastName = EntityText::filled($entity, 'last_name');
+            if ($firstName !== null || $lastName !== null) {
+                return $this->truncateLabel(trim(($firstName ?? '') . ' ' . ($lastName ?? '')));
             }
         }
 
         // Try common label fields in priority order
         $labelFields = ['title', 'name', 'original_filename', 'subject', 'description'];
         foreach ($labelFields as $field) {
-            if (! empty($entity->$field)) {
-                return $this->truncateLabel($entity->$field);
+            $label = EntityText::filled($entity, $field);
+            if ($label !== null) {
+                return $this->truncateLabel($label);
             }
         }
 
-        return $entity->record_id ?? 'Unknown';
+        return $entity->record_id;
     }
 
     /**
@@ -267,6 +280,8 @@ class InvestigationNode extends Model
 
     /**
      * Get the bounds of this node (for collision detection, etc.)
+     *
+     * @return array{left: float, top: float, right: float, bottom: float, width: float, height: float}
      */
     public function getBoundsAttribute(): array
     {
@@ -305,21 +320,28 @@ class InvestigationNode extends Model
 
     /**
      * Get the effective style (merged with entity type defaults).
+     *
+     * @return array<string, mixed> the entity type's colours merged with the node's own style
      */
     public function getEffectiveStyleAttribute(): array
     {
-        $entityVisuals = $this->getEntityTypeVisuals();
-        $customStyle = $this->style ?? [];
+        // getEntityTypeVisuals() always has all three colours (a default set for other types).
+        // style is stored as sent ('nullable|array'): its named properties override them, a
+        // list's numbered entries name nothing and are left out
+        $style = [];
+        foreach ($this->style ?? [] as $property => $value) {
+            if (is_string($property)) {
+                $style[$property] = $value;
+            }
+        }
 
-        return array_merge([
-            'backgroundColor' => $entityVisuals['backgroundColor'] ?? '#f3f4f6',
-            'borderColor' => $entityVisuals['borderColor'] ?? '#d1d5db',
-            'textColor' => $entityVisuals['textColor'] ?? '#1f2937',
-        ], $customStyle);
+        return array_merge($this->getEntityTypeVisuals(), $style);
     }
 
     /**
      * Get visual configuration for this entity type.
+     *
+     * @return array{backgroundColor: string, borderColor: string, textColor: string}
      */
     protected function getEntityTypeVisuals(): array
     {

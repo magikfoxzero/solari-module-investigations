@@ -1,4 +1,5 @@
 import apiClient, { unwrapResponse } from '@/api/client';
+import { rowsToCsv } from '@/api/exportFile';
 import type { ApiResponse, ListParams } from '@/types/api.types';
 import type {
   Investigation,
@@ -126,7 +127,9 @@ export const searchInvestigations = async (params: {
   };
 };
 
-// Export investigations
+// Export investigations. with_relations adds each investigation's nodes and connections to the
+// rows (JSON; the export is then capped at 500 rows instead of 1000). The CSV has no relation
+// columns, so a CSV export need not ask for them.
 export const exportInvestigations = async (params?: {
   format?: 'csv' | 'json';
   with_relations?: boolean;
@@ -146,19 +149,10 @@ export const exportInvestigations = async (params?: {
   let mimeType: string;
 
   if (format === 'csv') {
-    // Convert to CSV format
-    const headers = ['record_id', 'title', 'description', 'status', 'priority', 'case_number', 'created_at'];
-    const rows = result.investigations.map(inv =>
-      headers.map(h => {
-        const val = inv[h as keyof Investigation];
-        // Escape CSV values
-        if (typeof val === 'string' && (val.includes(',') || val.includes('"') || val.includes('\n'))) {
-          return `"${val.replace(/"/g, '""')}"`;
-        }
-        return val ?? '';
-      }).join(',')
-    );
-    content = [headers.join(','), ...rows].join('\n');
+    // Built here from the rows. rowsToCsv neutralises cells a spreadsheet would run as formulas
+    // (a title like =HYPERLINK(...) ran when opened in Excel: only quoting was done here).
+    const headers = ['record_id', 'title', 'description', 'status', 'priority', 'case_number', 'created_at'] as const;
+    content = rowsToCsv(headers, result.investigations.map(inv => headers.map(h => inv[h as keyof Investigation])));
     mimeType = 'text/csv';
   } else {
     content = JSON.stringify(result.investigations, null, 2);

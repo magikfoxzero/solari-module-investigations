@@ -57,13 +57,18 @@ export const ConnectionPropertiesPanel = memo(function ConnectionPropertiesPanel
   const [notes, setNotes] = useState('');
   const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
 
-  // Sync text inputs when connection changes
-  useEffect(() => {
+  // Sync text inputs when the selected connection changes, not on every update of it (the
+  // optimistic updates from typing here would reset the inputs). Adjusted during render,
+  // keyed on the id (react.dev "Adjusting some state when a prop changes").
+  const connectionId = connection?.record_id;
+  const [syncedConnectionId, setSyncedConnectionId] = useState<string | undefined>(undefined);
+  if (connectionId !== syncedConnectionId) {
+    setSyncedConnectionId(connectionId);
     if (connection) {
       setLabel(connection.relationship_label || '');
       setNotes(connection.notes || '');
     }
-  }, [connection?.record_id]); // Only sync on connection change, not on every update
+  }
 
   // Auto-save helper for immediate updates
   const saveUpdate = useCallback(async (data: Partial<InvestigationConnectionUpdateInput>) => {
@@ -81,7 +86,7 @@ export const ConnectionPropertiesPanel = memo(function ConnectionPropertiesPanel
       clearTimeout(debounceTimerRef.current);
     }
     debounceTimerRef.current = setTimeout(() => {
-      saveUpdate(data);
+      void saveUpdate(data); // catches its own errors
     }, 500);
   }, [saveUpdate]);
 
@@ -147,7 +152,7 @@ export const ConnectionPropertiesPanel = memo(function ConnectionPropertiesPanel
             {LINE_STYLES.map(({ value, label: lbl, icon }) => (
               <button
                 key={value}
-                onClick={() => saveUpdate({ style: value })}
+                onClick={() => void saveUpdate({ style: value })}
                 className={`flex-1 p-2 rounded-lg border transition-all ${
                   style === value
                     ? 'bg-accent/20 border-accent text-accent'
@@ -168,7 +173,7 @@ export const ConnectionPropertiesPanel = memo(function ConnectionPropertiesPanel
             {PATH_TYPES.map(({ value, label: lbl, icon }) => (
               <button
                 key={value}
-                onClick={() => saveUpdate({ path_type: value })}
+                onClick={() => void saveUpdate({ path_type: value })}
                 className={`flex-1 p-2 rounded-lg border transition-all ${
                   pathType === value
                     ? 'bg-accent/20 border-accent text-accent'
@@ -189,7 +194,7 @@ export const ConnectionPropertiesPanel = memo(function ConnectionPropertiesPanel
             {ARROW_TYPES.map(({ value, label: lbl, icon }) => (
               <button
                 key={value}
-                onClick={() => saveUpdate({ arrow_type: value })}
+                onClick={() => void saveUpdate({ arrow_type: value })}
                 className={`flex-1 p-2 rounded-lg border transition-all ${
                   arrowType === value
                     ? 'bg-accent/20 border-accent text-accent'
@@ -213,7 +218,7 @@ export const ConnectionPropertiesPanel = memo(function ConnectionPropertiesPanel
             {PRESET_COLORS.map((c) => (
               <button
                 key={c}
-                onClick={() => saveUpdate({ color: c })}
+                onClick={() => void saveUpdate({ color: c })}
                 className={`w-7 h-7 rounded-lg border-2 transition-all ${
                   color === c
                     ? 'border-white scale-110'
@@ -228,7 +233,7 @@ export const ConnectionPropertiesPanel = memo(function ConnectionPropertiesPanel
             <input
               type="color"
               value={color}
-              onChange={(e) => saveUpdate({ color: e.target.value })}
+              onChange={(e) => void saveUpdate({ color: e.target.value })}
               className="w-7 h-7 rounded cursor-pointer bg-transparent"
             />
             <span className="text-xs text-space-400 font-mono">{color}</span>
@@ -245,7 +250,7 @@ export const ConnectionPropertiesPanel = memo(function ConnectionPropertiesPanel
             min="1"
             max="8"
             value={thickness}
-            onChange={(e) => saveUpdate({ thickness: Number(e.target.value) })}
+            onChange={(e) => void saveUpdate({ thickness: Number(e.target.value) })}
             className="w-full accent-accent"
           />
         </div>
@@ -261,7 +266,8 @@ export const ConnectionPropertiesPanel = memo(function ConnectionPropertiesPanel
             value={label}
             onChange={(e) => {
               setLabel(e.target.value);
-              debouncedSave({ relationship_label: e.target.value || undefined });
+              // emptied: null clears it (undefined is dropped from the PUT, and the API keeps it)
+              debouncedSave({ relationship_label: e.target.value || null });
             }}
             placeholder="e.g., works with, related to"
             className="w-full px-3 py-2 bg-space-700 border border-space-600 rounded-lg text-sm text-space-100 placeholder:text-space-500 focus:outline-none focus:border-accent"
@@ -275,7 +281,7 @@ export const ConnectionPropertiesPanel = memo(function ConnectionPropertiesPanel
             {SENTIMENT_OPTIONS.map(({ value, label: lbl, color: c }) => (
               <button
                 key={value}
-                onClick={() => saveUpdate({ sentiment: value })}
+                onClick={() => void saveUpdate({ sentiment: value })}
                 className={`flex-1 p-2 rounded-lg border transition-all text-xs ${
                   sentiment === value
                     ? 'border-white'
@@ -302,7 +308,7 @@ export const ConnectionPropertiesPanel = memo(function ConnectionPropertiesPanel
             min="1"
             max="10"
             value={weight}
-            onChange={(e) => saveUpdate({ weight: Number(e.target.value) })}
+            onChange={(e) => void saveUpdate({ weight: Number(e.target.value) })}
             className="w-full accent-accent"
           />
         </div>
@@ -314,7 +320,7 @@ export const ConnectionPropertiesPanel = memo(function ConnectionPropertiesPanel
             value={notes}
             onChange={(e) => {
               setNotes(e.target.value);
-              debouncedSave({ notes: e.target.value || undefined });
+              debouncedSave({ notes: e.target.value || null });
             }}
             placeholder="Additional notes about this connection..."
             rows={2}
@@ -327,7 +333,7 @@ export const ConnectionPropertiesPanel = memo(function ConnectionPropertiesPanel
 
         {/* Delete Button */}
         <button
-          onClick={handleDelete}
+          onClick={() => void handleDelete()}
           disabled={isDeleting}
           className="w-full px-4 py-2 bg-red-500/20 hover:bg-red-500/30 text-red-400 rounded-lg text-sm font-medium transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
         >

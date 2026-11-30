@@ -1,9 +1,10 @@
-import { useEffect, useRef, useCallback, useState } from 'react';
+import { useEffect, useRef, useCallback, useMemo, useState } from 'react';
 import Echo from 'laravel-echo';
 import Pusher from 'pusher-js';
 import { useInvestigationsStore } from '@/modules/investigations/store';
 import { getPartitionId } from '@/api/client';
 import { getWebSocketToken } from '@/api/websocket.api';
+import { keepWebSocketTokenFresh } from '@/services/wsTokenSync';
 import { useAuthStore } from '@/store/authStore';
 import { toast } from '@/store/toastStore';
 import type {
@@ -28,6 +29,33 @@ declare global {
 if (typeof window !== 'undefined') {
   window.Pusher = Pusher;
 }
+
+// Backend events name their author as `user: { record_id, username }` (UserJoinedCanvas,
+// NodeAdded, ...); older payloads used a flat `user_id`.
+type Authored = { user?: { record_id?: string; username?: string } | null; user_id?: string };
+const authorOf = (event: Authored | null | undefined): string | undefined =>
+  event?.user?.record_id ?? event?.user_id;
+
+// Events every canvas listener is bound to (unbound on leave).
+const CANVAS_EVENTS = [
+  '.node.added',
+  '.node.moved',
+  '.node.updated',
+  '.node.removed',
+  '.connection.added',
+  '.connection.updated',
+  '.connection.removed',
+  '.drawing.added',
+  '.drawing.updated',
+  '.drawing.removed',
+  '.user.joined',
+  '.user.left',
+  '.canvas.state.updated',
+] as const;
+
+// node.added / node.updated carry ids + geometry only (REST masks notes, tags and labels per
+// viewer, a broadcast can't): bursts of them are coalesced into one graph refetch.
+const GRAPH_REFRESH_DEBOUNCE_MS = 250;
 
 // Throttle helper for cursor updates
 function throttle<T extends (...args: never[]) => unknown>(
@@ -65,6 +93,8 @@ export const useInvestigationsWebSocket = (investigationId: string | null) => {
   // Ref for subscribe so reconnection handler can call it without closure issues
   const subscribeRef = useRef<(invId: string) => Promise<void>>(async () => {});
   const tokenRefreshIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  // Fresh WS token right after a JWT refresh / re-issue, one retry on a 401/403 channel auth
+  const stopWsTokenSyncRef = useRef<(() => void) | null>(null);
 
   // Determine if we're in production (enforce WSS)
   const isProduction = import.meta.env.MODE === 'production' ||
@@ -129,6 +159,50 @@ export const useInvestigationsWebSocket = (investigationId: string | null) => {
     refreshGraphData,
   };
 
+  // Track channel reference for proper cleanup
+  const channelRef = useRef<ReturnType<Echo<'reverb'>['join']> | null>(null);
+  // The user's private channel, for `.channel.access.revoked`
+  const privateChannelNameRef = useRef<string | null>(null);
+  const graphRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const stopCanvasListeners = useCallback(() => {
+    if (channelRef.current) {
+      for (const event of CANVAS_EVENTS) {
+        channelRef.current.stopListening(event);
+      }
+      channelRef.current = null;
+    }
+  }, []);
+
+  // Refetch the graph over REST (masked for this viewer), coalescing bursts of node events
+  const scheduleGraphRefresh = useCallback(() => {
+    if (graphRefreshTimerRef.current) {
+      clearTimeout(graphRefreshTimerRef.current);
+    }
+    graphRefreshTimerRef.current = setTimeout(() => {
+      graphRefreshTimerRef.current = null;
+      handlersRef.current.refreshGraphData().catch(() => {
+        // refreshGraphData logs; the next event or a reconnect retries
+      });
+    }, GRAPH_REFRESH_DEBOUNCE_MS);
+  }, []);
+
+  // This user lost access to the canvas (share revoked, investigation made private, moved
+  // partition...): the server has already ended the subscription; leave it and refetch, which
+  // shows what they may still see (or the access error).
+  const handleAccessRevoked = useCallback((invId: string) => {
+    if (!invId || currentChannelRef.current !== invId) return;
+
+    stopCanvasListeners();
+    echoRef.current?.leave(`investigation.canvas.${invId}`);
+    currentChannelRef.current = null;
+
+    toast.warning('Your access to this investigation changed');
+    handlersRef.current.refreshGraphData().catch(() => {
+      toast.error('You no longer have access to this investigation');
+    });
+  }, [stopCanvasListeners]);
+
   // Handle reconnection - refresh WS token and state from server
   const handleReconnection = useCallback(() => {
     const invId = currentChannelRef.current;
@@ -139,8 +213,9 @@ export const useInvestigationsWebSocket = (investigationId: string | null) => {
       clearTimeout(reconnectTimeoutRef.current);
     }
 
-    // Debounce reconnection handling to avoid multiple rapid refreshes
-    reconnectTimeoutRef.current = setTimeout(async () => {
+    // Every await below is inside a try/catch (and subscribe catches its own errors): the
+    // promise never rejects
+    const resync = async () => {
       try {
         // Refresh WS token so channel re-auth succeeds (critical on native where no cookie fallback)
         const { ws_token: freshToken } = await getWebSocketToken();
@@ -151,26 +226,11 @@ export const useInvestigationsWebSocket = (investigationId: string | null) => {
 
         // Re-subscribe channel with fresh token (Pusher's auto re-auth already failed with stale token)
         if (invId && echoRef.current) {
-          if (channelRef.current) {
-            channelRef.current.stopListening('.node.added');
-            channelRef.current.stopListening('.node.moved');
-            channelRef.current.stopListening('.node.updated');
-            channelRef.current.stopListening('.node.removed');
-            channelRef.current.stopListening('.connection.added');
-            channelRef.current.stopListening('.connection.updated');
-            channelRef.current.stopListening('.connection.removed');
-            channelRef.current.stopListening('.drawing.added');
-            channelRef.current.stopListening('.drawing.updated');
-            channelRef.current.stopListening('.drawing.removed');
-            channelRef.current.stopListening('.user.joined');
-            channelRef.current.stopListening('.user.left');
-            channelRef.current.stopListening('.canvas.state.updated');
-            channelRef.current = null;
-          }
+          stopCanvasListeners();
           echoRef.current.leave(`investigation.canvas.${invId}`);
           currentChannelRef.current = null;
           isSubscribingRef.current = false;
-          subscribeRef.current(invId);
+          void subscribeRef.current(invId); // catches its own errors
         }
       } catch {
         // Token refresh failed - channel re-auth may still work via JWT cookie on web
@@ -185,8 +245,11 @@ export const useInvestigationsWebSocket = (investigationId: string | null) => {
       } catch {
         toast.error('Failed to sync canvas. Please refresh the page.');
       }
-    }, 500);
-  }, []);
+    };
+
+    // Debounce reconnection handling to avoid multiple rapid refreshes
+    reconnectTimeoutRef.current = setTimeout(() => void resync(), 500);
+  }, [stopCanvasListeners]);
 
   // Initialize Echo connection with short-lived WS token
   const initializeEcho = useCallback(async () => {
@@ -220,9 +283,14 @@ export const useInvestigationsWebSocket = (investigationId: string | null) => {
           },
         },
       });
+      stopWsTokenSyncRef.current?.();
+      stopWsTokenSyncRef.current = keepWebSocketTokenFresh(echoRef.current, (token) => {
+        wsTokenRef.current = token;
+      });
 
-      // FE-CRIT-002: Set up token refresh for long-running connections
-      tokenRefreshIntervalRef.current = setInterval(async () => {
+      // FE-CRIT-002: Set up token refresh for long-running connections (all in a try/catch:
+      // the promise never rejects)
+      const refreshWsToken = async () => {
         try {
           const { ws_token: newToken } = await getWebSocketToken();
           wsTokenRef.current = newToken;
@@ -232,7 +300,8 @@ export const useInvestigationsWebSocket = (investigationId: string | null) => {
         } catch {
           // Token refresh failed - will get a new token on next subscription
         }
-      }, 3 * 60 * 1000);
+      };
+      tokenRefreshIntervalRef.current = setInterval(() => void refreshWsToken(), 3 * 60 * 1000);
 
       // Monitor connection state changes via Pusher
       const pusher = echoRef.current.connector?.pusher;
@@ -272,9 +341,6 @@ export const useInvestigationsWebSocket = (investigationId: string | null) => {
     }
   }, [handleReconnection, isProduction]);
 
-  // Track channel reference for proper cleanup
-  const channelRef = useRef<ReturnType<Echo<'reverb'>['join']> | null>(null);
-
   // Subscribe to investigation canvas channel
   const subscribe = useCallback(
     async (invId: string) => {
@@ -305,145 +371,172 @@ export const useInvestigationsWebSocket = (investigationId: string | null) => {
 
       // Unsubscribe from previous channel and clean up listeners
       if (currentChannelRef.current && currentChannelRef.current !== invId) {
-        if (channelRef.current) {
-          // Stop listening to all events before leaving
-          channelRef.current.stopListening('.node.added');
-          channelRef.current.stopListening('.node.moved');
-          channelRef.current.stopListening('.node.updated');
-          channelRef.current.stopListening('.node.removed');
-          channelRef.current.stopListening('.connection.added');
-          channelRef.current.stopListening('.connection.updated');
-          channelRef.current.stopListening('.connection.removed');
-          channelRef.current.stopListening('.drawing.added');
-          channelRef.current.stopListening('.drawing.updated');
-          channelRef.current.stopListening('.drawing.removed');
-          channelRef.current.stopListening('.user.joined');
-          channelRef.current.stopListening('.user.left');
-          channelRef.current.stopListening('.canvas.state.updated');
-          channelRef.current = null;
-        }
+        stopCanvasListeners();
         echo.leave(`investigation.canvas.${currentChannelRef.current}`);
         currentChannelRef.current = null;
       }
 
       currentChannelRef.current = invId;
       const currentUserId = user?.record_id;
+      // Other users' events only (the backend sends the author as user.record_id)
+      const fromOthers = (event: Authored) => {
+        const author = authorOf(event);
+        return author !== undefined && author !== currentUserId;
+      };
 
       // Join the investigation canvas presence channel
       const channel = echo.join(`investigation.canvas.${invId}`);
       channelRef.current = channel;
 
-      // Node events
-      channel.listen('.node.added', (event: { node: InvestigationNode; user_id: string }) => {
-        if (event.user_id !== currentUserId) {
-          handlersRef.current.handleNodeAdded(event.node, event.user_id);
+      // Node events. node.added / node.updated carry ids + geometry only: refetch the graph
+      // over REST, which masks notes/tags/labels of entities this viewer can't access.
+      channel.listen('.node.added', (event: { node: Pick<InvestigationNode, 'record_id'> } & Authored) => {
+        if (fromOthers(event)) {
+          scheduleGraphRefresh();
         }
       });
 
-      channel.listen('.node.moved', (event: { node_id: string; x: number; y: number; z_index: number | null; user_id: string }) => {
-        if (event.user_id !== currentUserId) {
-          handlersRef.current.handleNodeMoved(event.node_id, event.x, event.y, event.z_index, event.user_id);
+      channel.listen('.node.moved', (event: { node_id: string; x: number; y: number; z_index: number | null } & Authored) => {
+        if (fromOthers(event)) {
+          handlersRef.current.handleNodeMoved(event.node_id, event.x, event.y, event.z_index, authorOf(event) as string);
         }
       });
 
-      channel.listen('.node.updated', (event: { node: InvestigationNode; user_id: string }) => {
-        if (event.user_id !== currentUserId) {
-          handlersRef.current.handleNodeUpdated(event.node, event.user_id);
+      channel.listen('.node.updated', (event: { node: Pick<InvestigationNode, 'record_id'> } & Authored) => {
+        if (fromOthers(event)) {
+          scheduleGraphRefresh();
         }
       });
 
-      channel.listen('.node.removed', (event: { node_id: string; user_id: string }) => {
-        if (event.user_id !== currentUserId) {
-          handlersRef.current.handleNodeRemoved(event.node_id, event.user_id);
+      channel.listen('.node.removed', (event: { node_id: string } & Authored) => {
+        if (fromOthers(event)) {
+          handlersRef.current.handleNodeRemoved(event.node_id, authorOf(event) as string);
         }
       });
 
-      // Connection events
-      channel.listen('.connection.added', (event: { connection: InvestigationConnection; user_id: string }) => {
-        if (event.user_id !== currentUserId) {
-          handlersRef.current.handleConnectionAdded(event.connection, event.user_id);
+      // Connection events. connection.added / connection.updated carry ids + geometry only (no
+      // relationship type/label, sentiment, weight or notes, which REST masks per viewer):
+      // refetch the graph, as for node events.
+      channel.listen('.connection.added', (event: { connection: Pick<InvestigationConnection, 'record_id'> } & Authored) => {
+        if (fromOthers(event)) {
+          scheduleGraphRefresh();
         }
       });
 
-      channel.listen('.connection.updated', (event: { connection: InvestigationConnection; user_id: string }) => {
-        if (event.user_id !== currentUserId) {
-          handlersRef.current.handleConnectionUpdated(event.connection, event.user_id);
+      channel.listen('.connection.updated', (event: { connection: Pick<InvestigationConnection, 'record_id'> } & Authored) => {
+        if (fromOthers(event)) {
+          scheduleGraphRefresh();
         }
       });
 
-      channel.listen('.connection.removed', (event: { connection_id: string; user_id: string }) => {
-        if (event.user_id !== currentUserId) {
-          handlersRef.current.handleConnectionRemoved(event.connection_id, event.user_id);
+      channel.listen('.connection.removed', (event: { connection_id: string } & Authored) => {
+        if (fromOthers(event)) {
+          handlersRef.current.handleConnectionRemoved(event.connection_id, authorOf(event) as string);
         }
       });
 
       // Drawing events
-      channel.listen('.drawing.added', (event: { drawing: InvestigationDrawing; user_id: string }) => {
-        if (event.user_id !== currentUserId) {
-          handlersRef.current.handleDrawingAdded(event.drawing, event.user_id);
+      channel.listen('.drawing.added', (event: { drawing: InvestigationDrawing } & Authored) => {
+        if (fromOthers(event)) {
+          handlersRef.current.handleDrawingAdded(event.drawing, authorOf(event) as string);
         }
       });
 
-      channel.listen('.drawing.updated', (event: { drawing: InvestigationDrawing; user_id: string }) => {
-        if (event.user_id !== currentUserId) {
-          handlersRef.current.handleDrawingUpdated(event.drawing, event.user_id);
+      channel.listen('.drawing.updated', (event: { drawing: InvestigationDrawing } & Authored) => {
+        if (fromOthers(event)) {
+          handlersRef.current.handleDrawingUpdated(event.drawing, authorOf(event) as string);
         }
       });
 
-      channel.listen('.drawing.removed', (event: { drawing_id: string; user_id: string }) => {
-        if (event.user_id !== currentUserId) {
-          handlersRef.current.handleDrawingRemoved(event.drawing_id, event.user_id);
+      channel.listen('.drawing.removed', (event: { drawing_id: string } & Authored) => {
+        if (fromOthers(event)) {
+          handlersRef.current.handleDrawingRemoved(event.drawing_id, authorOf(event) as string);
         }
       });
 
       // Presence events
-      channel.listen('.user.joined', (event: { user_id: string; username: string }) => {
-        if (event.user_id !== currentUserId) {
-          handlersRef.current.handleUserJoined({ userId: event.user_id, username: event.username });
+      channel.listen('.user.joined', (event: Authored) => {
+        if (fromOthers(event)) {
+          handlersRef.current.handleUserJoined({
+            userId: authorOf(event) as string,
+            username: event.user?.username ?? '',
+          });
         }
       });
 
-      channel.listen('.user.left', (event: { user_id: string }) => {
-        handlersRef.current.handleUserLeft(event.user_id);
+      channel.listen('.user.left', (event: Authored) => {
+        const author = authorOf(event);
+        if (author) {
+          handlersRef.current.handleUserLeft(author);
+        }
       });
 
       // Canvas state sync
-      channel.listen('.canvas.state.updated', (event: { canvas_state: CanvasState; user_id: string }) => {
-        if (event.user_id !== currentUserId) {
-          handlersRef.current.handleCanvasStateUpdated(event.canvas_state, event.user_id);
+      channel.listen('.canvas.state.updated', (event: { canvas_state: CanvasState } & Authored) => {
+        if (fromOthers(event)) {
+          handlersRef.current.handleCanvasStateUpdated(event.canvas_state, authorOf(event) as string);
         }
       });
 
-      // Whisper for cursor position (lightweight, not persisted)
-      channel.listenForWhisper('cursor', (event: { user_id: string; x: number; y: number }) => {
-        if (event.user_id !== currentUserId) {
-          handlersRef.current.handleCursorMoved(event.user_id, { x: event.x, y: event.y });
+      // Whisper for cursor position (lightweight, not persisted). The sender is the user id
+      // Reverb attaches to client events from its own presence data (pusher-js hands it over as
+      // metadata.user_id) — the payload is client-controlled and is never trusted for identity.
+      channel.listenForWhisper('cursor', (data: { x: number; y: number }, metadata?: { user_id?: string }) => {
+        const senderId = metadata?.user_id;
+        if (!senderId || senderId === currentUserId) return;
+        handlersRef.current.handleCursorMoved(senderId, { x: data.x, y: data.y });
+      });
+
+      // A refused re-authorisation (403: the server ended the subscription because access was
+      // lost, and the reconnect's auth was denied) means the same as the advisory below.
+      channel.error((error: { status?: number } | undefined) => {
+        if (error?.status === 403) {
+          handleAccessRevoked(invId);
         }
       });
+
+      // Advisory revocation notice on the user's private channel (ChannelAccessRevoked)
+      const privateName = currentUserId ? `chat.private.${currentUserId}` : null;
+      if (privateName && privateChannelNameRef.current !== privateName) {
+        if (privateChannelNameRef.current) {
+          echo.leave(privateChannelNameRef.current);
+        }
+        privateChannelNameRef.current = privateName;
+        echo
+          .private(privateName)
+          .listen('.channel.access.revoked', (event: { channel_type?: string; resource_id?: string }) => {
+            if (event?.channel_type === 'investigation.canvas' && event.resource_id) {
+              handleAccessRevoked(event.resource_id);
+            }
+          });
+      }
+      } catch {
+        // Nobody awaits subscribe (the effect below, the reconnect timer). A failed join/listen
+        // leaves the canvas without realtime updates (its REST data is unaffected);
+        // currentChannelRef keeps invId, so a reconnect subscribes again.
+        console.error('Failed to subscribe to the investigation canvas');
       } finally {
         isSubscribingRef.current = false;
       }
     },
-    [initializeEcho, user?.record_id]
+    [initializeEcho, user?.record_id, stopCanvasListeners, scheduleGraphRefresh, handleAccessRevoked]
   );
 
   // Keep ref current so reconnection handler can call it
   subscribeRef.current = subscribe;
 
-  // Broadcast cursor position (throttled)
-  const broadcastCursor = useCallback(
-    throttle((x: number, y: number) => {
+  // Broadcast cursor position (throttled; one throttled function per user, like the
+  // useCallback(throttle(...)) it replaces, without building a discarded one every render)
+  const broadcastCursor = useMemo(
+    () => throttle((x: number, y: number) => {
       const echo = echoRef.current;
       const channelId = currentChannelRef.current;
       if (!echo || !channelId || !user?.record_id) return;
 
       try {
-        const channel = echo.join(`investigation.canvas.${channelId}`);
-        channel.whisper('cursor', {
-          user_id: user.record_id,
-          x,
-          y,
-        });
+        const channel = channelRef.current ?? echo.join(`investigation.canvas.${channelId}`);
+        // Position only: receivers take the sender from Reverb's authenticated user id.
+        channel.whisper('cursor', { x, y });
       } catch {
         // Ignore whisper errors
       }
@@ -462,21 +555,32 @@ export const useInvestigationsWebSocket = (investigationId: string | null) => {
       tokenRefreshIntervalRef.current = null;
     }
     wsTokenRef.current = null;
+    stopWsTokenSyncRef.current?.();
+    stopWsTokenSyncRef.current = null;
+    if (graphRefreshTimerRef.current) {
+      clearTimeout(graphRefreshTimerRef.current);
+      graphRefreshTimerRef.current = null;
+    }
 
     if (echoRef.current) {
+      stopCanvasListeners();
       if (currentChannelRef.current) {
         echoRef.current.leave(`investigation.canvas.${currentChannelRef.current}`);
         currentChannelRef.current = null;
       }
+      if (privateChannelNameRef.current) {
+        echoRef.current.leave(privateChannelNameRef.current);
+        privateChannelNameRef.current = null;
+      }
       echoRef.current.disconnect();
       echoRef.current = null;
     }
-  }, []);
+  }, [stopCanvasListeners]);
 
   // Subscribe when investigation ID changes
   useEffect(() => {
     if (investigationId) {
-      subscribe(investigationId);
+      void subscribe(investigationId); // catches its own errors
     } else if (currentChannelRef.current) {
       if (echoRef.current) {
         echoRef.current.leave(`investigation.canvas.${currentChannelRef.current}`);
@@ -500,26 +604,23 @@ export const useInvestigationsWebSocket = (investigationId: string | null) => {
         tokenRefreshIntervalRef.current = null;
       }
 
-      // Stop listening to all events before cleanup
-      if (channelRef.current) {
-        channelRef.current.stopListening('.node.added');
-        channelRef.current.stopListening('.node.moved');
-        channelRef.current.stopListening('.node.updated');
-        channelRef.current.stopListening('.node.removed');
-        channelRef.current.stopListening('.connection.added');
-        channelRef.current.stopListening('.connection.updated');
-        channelRef.current.stopListening('.connection.removed');
-        channelRef.current.stopListening('.drawing.added');
-        channelRef.current.stopListening('.drawing.updated');
-        channelRef.current.stopListening('.drawing.removed');
-        channelRef.current.stopListening('.user.joined');
-        channelRef.current.stopListening('.user.left');
-        channelRef.current.stopListening('.canvas.state.updated');
-        channelRef.current = null;
+      if (graphRefreshTimerRef.current) {
+        clearTimeout(graphRefreshTimerRef.current);
+        graphRefreshTimerRef.current = null;
       }
+
+      stopWsTokenSyncRef.current?.();
+      stopWsTokenSyncRef.current = null;
+
+      // Stop listening to all events before cleanup
+      stopCanvasListeners();
       if (echoRef.current) {
         if (currentChannelRef.current) {
           echoRef.current.leave(`investigation.canvas.${currentChannelRef.current}`);
+        }
+        if (privateChannelNameRef.current) {
+          echoRef.current.leave(privateChannelNameRef.current);
+          privateChannelNameRef.current = null;
         }
         echoRef.current.disconnect();
         echoRef.current = null;
@@ -528,7 +629,8 @@ export const useInvestigationsWebSocket = (investigationId: string | null) => {
       // Reset connection state
       wasConnectedRef.current = false;
     };
-  }, []);
+    // stopCanvasListeners is a useCallback with no deps: stable, so this still runs only on unmount
+  }, [stopCanvasListeners]);
 
   return {
     subscribe,

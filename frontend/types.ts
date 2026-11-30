@@ -4,7 +4,8 @@ import type { BaseEntity } from '@/types/models';
 // Investigation Status and Priority Enums
 // ============================================
 
-export type InvestigationStatus = 'open' | 'active' | 'in_progress' | 'on_hold' | 'closed' | 'archived';
+// the API's statuses (no 'active': that is only a statistic, open + in_progress)
+export type InvestigationStatus = 'open' | 'in_progress' | 'on_hold' | 'closed' | 'archived';
 export type InvestigationPriority = 'low' | 'medium' | 'high' | 'critical';
 export type InvestigationLayout = 'freeform' | 'grid' | 'timeline' | 'hierarchical' | 'radial' | 'force-directed';
 
@@ -145,7 +146,12 @@ export interface InvestigationCreateInput {
   is_public?: boolean;
 }
 
-export type InvestigationUpdateInput = Partial<InvestigationCreateInput>;
+/** Fields an edit clears with null: axios drops undefined, and the API keeps a field it is not sent. */
+type InvestigationClearableField = 'description' | 'case_number' | 'start_date' | 'end_date' | 'tags';
+
+export type InvestigationUpdateInput = Omit<Partial<InvestigationCreateInput>, InvestigationClearableField> & {
+  [K in InvestigationClearableField]?: InvestigationCreateInput[K] | null;
+};
 
 // ============================================
 // Canvas State
@@ -225,8 +231,10 @@ export interface InvestigationNodeUpdateInput {
   height?: number;
   z_index?: number;
   style?: Record<string, unknown>;
-  label_override?: string;
-  notes?: string;
+  /** null clears it (a field left out is kept unchanged) */
+  label_override?: string | null;
+  /** null clears it (a field left out is kept unchanged) */
+  notes?: string | null;
   tags?: string[];
   is_pinned?: boolean;
   is_collapsed?: boolean;
@@ -319,7 +327,14 @@ export interface InvestigationConnectionCreateInput {
   notes?: string;
 }
 
-export type InvestigationConnectionUpdateInput = Partial<Omit<InvestigationConnectionCreateInput, 'from_node_id' | 'to_node_id'>>;
+export type InvestigationConnectionUpdateInput = Partial<
+  Omit<InvestigationConnectionCreateInput, 'from_node_id' | 'to_node_id' | 'relationship_label' | 'notes'>
+> & {
+  /** null clears it (a field left out is kept unchanged) */
+  relationship_label?: string | null;
+  /** null clears it (a field left out is kept unchanged) */
+  notes?: string | null;
+};
 
 // ============================================
 // Investigation Drawing Model

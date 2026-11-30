@@ -160,7 +160,8 @@ export const InvestigationNode = memo(function InvestigationNode({
         if (connectFrom) {
           // Complete connection
           if (connectFrom.nodeId !== node.record_id) {
-            createConnection({
+            // catches its own errors (store error state)
+            void createConnection({
               from_node_id: connectFrom.nodeId,
               to_node_id: node.record_id,
               from_side: connectFrom.anchor as ConnectionAnchor,
@@ -182,7 +183,8 @@ export const InvestigationNode = memo(function InvestigationNode({
       if (connectFrom) {
         // Complete connection to this anchor
         if (connectFrom.nodeId !== node.record_id) {
-          createConnection({
+          // catches its own errors (store error state)
+          void createConnection({
             from_node_id: connectFrom.nodeId,
             to_node_id: node.record_id,
             from_side: connectFrom.anchor as ConnectionAnchor,

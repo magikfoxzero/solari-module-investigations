@@ -56,8 +56,8 @@ class UserCursorMoved implements ShouldBroadcast
     {
         return [
             'user' => [
-                'record_id' => $this->user->record_id,
-                'username' => $this->user->username,
+                'record_id' => $this->user->getRecordId(),
+                'username' => $this->user->getUsername(),
             ],
             'x' => $this->x,
             'y' => $this->y,

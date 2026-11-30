@@ -90,6 +90,9 @@ class InvestigationConnection extends Model
         'deleted_by' => 'string',
     ];
 
+    /**
+     * @var array<string, string>
+     */
     protected $validations = [
         'record_id' => 'nullable|string|max:36',
         'partition_id' => 'sometimes|string|max:36|exists:identity_partitions,record_id',
@@ -215,6 +218,8 @@ class InvestigationConnection extends Model
 
     /**
      * Get the investigation this connection belongs to.
+     *
+     * @return BelongsTo<Investigation, $this>
      */
     public function investigation(): BelongsTo
     {
@@ -223,6 +228,8 @@ class InvestigationConnection extends Model
 
     /**
      * Get the source node.
+     *
+     * @return BelongsTo<InvestigationNode, $this>
      */
     public function fromNode(): BelongsTo
     {
@@ -231,6 +238,8 @@ class InvestigationConnection extends Model
 
     /**
      * Get the target node.
+     *
+     * @return BelongsTo<InvestigationNode, $this>
      */
     public function toNode(): BelongsTo
     {
@@ -301,6 +310,8 @@ class InvestigationConnection extends Model
 
     /**
      * Get the connection's visual properties as an array.
+     *
+     * @return array{style: string, pathType: string, color: string, thickness: float, arrowType: string, strokeDashArray: string, hasSourceArrow: bool, hasTargetArrow: bool, fromSide: string, toSide: string, sentiment: string, sentimentColor: string}
      */
     public function getVisualPropertiesAttribute(): array
     {
@@ -324,6 +335,8 @@ class InvestigationConnection extends Model
 
     /**
      * Get the relationship semantics as an array.
+     *
+     * @return array{type: string|null, label: string|null, weight: int, confidence: string, sentiment: string, notes: string|null}
      */
     public function getRelationshipPropertiesAttribute(): array
     {

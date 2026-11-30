@@ -6,7 +6,11 @@ use NewSolari\Core\Contracts\IdentityUserContract;
 use NewSolari\Investigations\Models\Investigation;
 use NewSolari\Investigations\Models\InvestigationConnection;
 use NewSolari\Core\Plugin\MetaAppBase;
+use NewSolari\Core\Support\ArrayShape;
+use NewSolari\Core\Support\DataOrigin;
+use NewSolari\Core\Support\MalformedDataException;
 use NewSolari\Core\Support\ValidationRules;
+use Illuminate\Support\Collection;
 
 /**
  * Investigations Meta-App Plugin.
@@ -97,6 +101,8 @@ class InvestigationsPlugin extends MetaAppBase
 
     /**
      * Get container data validation rules.
+     *
+     * @return array<string, string>
      */
     public function getValidationRules(): array
     {
@@ -104,6 +110,8 @@ class InvestigationsPlugin extends MetaAppBase
             'record_id' => 'sometimes|string|max:36',
             'title' => 'required|string|max:255',
             'description' => 'nullable|string',
+            // the stored statuses (Investigation::STATUS_*, the column's default 'open'). "Active"
+            // is not one: it is the statistics' open + in_progress (getStatistics())
             'status' => 'nullable|string|in:open,in_progress,on_hold,closed,archived',
             'priority' => ValidationRules::priority('4-level'),
             'case_number' => 'nullable|string|max:100',
@@ -113,6 +121,10 @@ class InvestigationsPlugin extends MetaAppBase
             'canvas_state' => 'nullable|array',
             'default_layout' => 'nullable|string|in:freeform,grid,timeline,hierarchical,radial,force-directed',
             'is_public' => 'boolean',
+            // a string column (varchar 255, no cast): the SPA sends the tag list as JSON text,
+            // '["fraud","harbour"]', and null to clear it. There was no rule, so the controllers'
+            // validated() dropped tags and none were ever saved.
+            'tags' => 'nullable|string|max:255',
             'partition_id' => 'sometimes|string|max:36|exists:identity_partitions,record_id',
             'created_by' => 'sometimes|string|max:36|exists:identity_users,record_id',
             'updated_by' => 'nullable|string|max:36|exists:identity_users,record_id',
@@ -122,6 +134,8 @@ class InvestigationsPlugin extends MetaAppBase
     /**
      * Get the list of entity types that can be linked to investigations.
      * 11 types (no blocknote).
+     *
+     * @return list<string>
      */
     public function getLinkableEntityTypes(): array
     {
@@ -143,6 +157,8 @@ class InvestigationsPlugin extends MetaAppBase
     /**
      * Get timeline date fields for each linkable entity type.
      * Simplified to only show events with start_date and end_date.
+     *
+     * @return array<string, list<string>> entity type => its date fields
      */
     public function getTimelineDateFields(): array
     {
@@ -163,6 +179,8 @@ class InvestigationsPlugin extends MetaAppBase
 
     /**
      * Get visual configuration for each linkable entity type.
+     *
+     * @return array<string, array{icon: string, color: string, backgroundColor: string, borderColor: string}>
      */
     public function getEntityVisualConfig(): array
     {
@@ -238,6 +256,8 @@ class InvestigationsPlugin extends MetaAppBase
 
     /**
      * Get integration routes.
+     *
+     * @return list<string>
      */
     public function getIntegrationRoutes(): array
     {
@@ -247,7 +267,7 @@ class InvestigationsPlugin extends MetaAppBase
     /**
      * Initialize integration logic.
      */
-    protected function initializeIntegrationLogic()
+    protected function initializeIntegrationLogic(): void
     {
         // Integration logic is handled through the MetaAppBase methods
         // and the specific services (TimelineService, LayoutService)
@@ -256,7 +276,7 @@ class InvestigationsPlugin extends MetaAppBase
     /**
      * Apply search filter to investigation query.
      *
-     * @param  \Illuminate\Database\Eloquent\Builder  $query
+     * @param  \Illuminate\Database\Eloquent\Builder<covariant \NewSolari\Core\Entity\BaseEntity>  $query
      */
     protected function applySearchFilter($query, string $searchTerm): void
     {
@@ -274,7 +294,8 @@ class InvestigationsPlugin extends MetaAppBase
     /**
      * Get investigations with additional related data.
      *
-     * @return \Illuminate\Database\Eloquent\Builder
+     * @return \Illuminate\Database\Eloquent\Builder<covariant \NewSolari\Core\Entity\BaseEntity> core's container query (getContainerQuery() builds it from a class-string)
+     * @param array<string, mixed> $filters
      */
     public function getInvestigationsQuery(IdentityUserContract $user, array $filters = [], bool $withRelations = false)
     {
@@ -296,6 +317,8 @@ class InvestigationsPlugin extends MetaAppBase
     /**
      * Get investigation statistics for the user.
      * Uses aggregate queries to avoid loading all records into memory.
+     *
+     * @return array<string, mixed>
      */
     public function getStatistics(IdentityUserContract $user): array
     {
@@ -303,23 +326,20 @@ class InvestigationsPlugin extends MetaAppBase
 
         // Use aggregate queries instead of loading all records
         $total = (clone $baseQuery)->count();
-        $byStatus = (clone $baseQuery)
+        $byStatus = self::counts((clone $baseQuery)
             ->selectRaw('status, COUNT(*) as count')
             ->groupBy('status')
-            ->pluck('count', 'status')
-            ->toArray();
+            ->pluck('count', 'status'));
 
-        $byPriority = (clone $baseQuery)
+        $byPriority = self::counts((clone $baseQuery)
             ->selectRaw('priority, COUNT(*) as count')
             ->groupBy('priority')
-            ->pluck('count', 'priority')
-            ->toArray();
+            ->pluck('count', 'priority'));
 
-        $byPublic = (clone $baseQuery)
+        $byPublic = self::counts((clone $baseQuery)
             ->selectRaw('is_public, COUNT(*) as count')
             ->groupBy('is_public')
-            ->pluck('count', 'is_public')
-            ->toArray();
+            ->pluck('count', 'is_public'));
 
         // For node/connection counts, we need to count all nodes across all investigations
         // Use a direct query on the nodes table for accuracy
@@ -357,7 +377,32 @@ class InvestigationsPlugin extends MetaAppBase
     }
 
     /**
+     * A grouped COUNT(*) (pluck('count', <group>)) as ints: the driver returns an int, or digit
+     * text with emulated prepares. Anything else is not a count: a logged 500.
+     *
+     * @param  Collection<array-key, mixed>  $counts
+     * @return array<array-key, int>
+     */
+    private static function counts(Collection $counts): array
+    {
+        $ints = [];
+        foreach ($counts as $group => $count) {
+            if (is_string($count) && ctype_digit($count)) {
+                $count = (int) $count;
+            }
+            if (! is_int($count)) {
+                throw new MalformedDataException(DataOrigin::Internal, "count.{$group}", 'an integer', get_debug_type($count));
+            }
+            $ints[$group] = $count;
+        }
+
+        return $ints;
+    }
+
+    /**
      * Get node validation rules.
+     *
+     * @return array<string, string>
      */
     public function getNodeValidationRules(): array
     {
@@ -382,6 +427,9 @@ class InvestigationsPlugin extends MetaAppBase
 
     /**
      * Validate node data.
+     *
+     * @param array<string, mixed> $data
+     * @return array<string, mixed>
      */
     public function validateNodeData(array $data): array
     {
@@ -393,16 +441,30 @@ class InvestigationsPlugin extends MetaAppBase
             throw new \Illuminate\Validation\ValidationException($validator);
         }
 
-        // Validate entity type is linkable
-        if (! in_array($data['entity_type'], $this->getLinkableEntityTypes())) {
-            throw new \InvalidArgumentException("Entity type '{$data['entity_type']}' is not linkable to investigations");
+        // Validate entity type is linkable (a string: 'required|string' passed)
+        $entityType = ArrayShape::string($data, 'entity_type', DataOrigin::Input);
+        if (! in_array($entityType, $this->getLinkableEntityTypes(), true)) {
+            throw new \InvalidArgumentException("Entity type '{$entityType}' is not linkable to investigations");
         }
 
-        return $validator->validated();
+        return self::validatedFields($validator);
+    }
+
+    /**
+     * A passed validator's validated(): keyed by the rules' attribute names, so every key is a
+     * string (Validator::validated() is typed as a bare array).
+     *
+     * @return array<string, mixed>
+     */
+    private static function validatedFields(\Illuminate\Contracts\Validation\Validator $validator): array
+    {
+        return ArrayShape::asObject($validator->validated(), DataOrigin::Input);
     }
 
     /**
      * Get connection validation rules.
+     *
+     * @return array<string, string>
      */
     public function getConnectionValidationRules(): array
     {
@@ -429,6 +491,9 @@ class InvestigationsPlugin extends MetaAppBase
 
     /**
      * Validate connection data.
+     *
+     * @param array<string, mixed> $data
+     * @return array<string, mixed>
      */
     public function validateConnectionData(array $data): array
     {
@@ -440,11 +505,13 @@ class InvestigationsPlugin extends MetaAppBase
             throw new \Illuminate\Validation\ValidationException($validator);
         }
 
-        return $validator->validated();
+        return self::validatedFields($validator);
     }
 
     /**
      * Get canvas state validation rules.
+     *
+     * @return array<string, string>
      */
     public function getCanvasStateValidationRules(): array
     {
@@ -458,6 +525,9 @@ class InvestigationsPlugin extends MetaAppBase
 
     /**
      * Validate canvas state data.
+     *
+     * @param array<string, mixed> $data
+     * @return array<string, mixed>
      */
     public function validateCanvasStateData(array $data): array
     {
@@ -469,6 +539,6 @@ class InvestigationsPlugin extends MetaAppBase
             throw new \Illuminate\Validation\ValidationException($validator);
         }
 
-        return $validator->validated();
+        return self::validatedFields($validator);
     }
 }

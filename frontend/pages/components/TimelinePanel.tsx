@@ -3,6 +3,13 @@ import { X, Calendar, ChevronLeft, ChevronRight, ZoomIn, ZoomOut, Clock, Eye, Ey
 import { useInvestigationsStore } from '@/modules/investigations/store';
 import { getTimeline } from '../../api';
 import type { TimelineData, TimelineEvent, LinkableEntityType } from '@/modules/investigations/types';
+import { localDateString, parseDateInput, toDateInput } from '@/utils/datetimeLocal';
+
+// Timeline dates are calendar dates (events' start_date / end_date, 'YYYY-MM-DD'; older responses
+// sent midnight UTC): read them as that day here. new Date() of either is the previous evening in
+// the Americas, so the labels and local-getter groups showed the day before the day keys.
+const asCalendarDay = (dateString: string): Date =>
+  parseDateInput(toDateInput(dateString)) ?? new Date(dateString);
 
 interface TimelinePanelProps {
   isOpen: boolean;
@@ -74,7 +81,7 @@ export function TimelinePanel({ isOpen, onClose }: TimelinePanelProps) {
     if (isOpen && currentInvestigation) {
       // Only reload if investigation changed or no data loaded yet
       if (loadedInvestigationId !== currentInvestigation.record_id) {
-        loadTimeline();
+        void loadTimeline(); // catches its own errors (error state)
       }
     }
   }, [isOpen, currentInvestigation, loadedInvestigationId, loadTimeline]);
@@ -98,22 +105,24 @@ export function TimelinePanel({ isOpen, onClose }: TimelinePanelProps) {
   const handleZoomIn = () => {
     const levels: ZoomLevel[] = ['year', 'month', 'week', 'day'];
     const currentIndex = levels.indexOf(zoomLevel);
-    if (currentIndex < levels.length - 1) {
-      setZoomLevel(levels[currentIndex + 1]);
+    const finer = levels[currentIndex + 1]; // none past 'day'
+    if (finer) {
+      setZoomLevel(finer);
     }
   };
 
   const handleZoomOut = () => {
     const levels: ZoomLevel[] = ['year', 'month', 'week', 'day'];
     const currentIndex = levels.indexOf(zoomLevel);
-    if (currentIndex > 0) {
-      setZoomLevel(levels[currentIndex - 1]);
+    const coarser = currentIndex > 0 ? levels[currentIndex - 1] : undefined; // none past 'year'
+    if (coarser) {
+      setZoomLevel(coarser);
     }
   };
 
   // Format date for display
   const formatDate = (dateString: string): string => {
-    const date = new Date(dateString);
+    const date = asCalendarDay(dateString);
     // Check for invalid date (new Date doesn't throw, returns Invalid Date)
     if (isNaN(date.getTime())) {
       return dateString;
@@ -133,20 +142,21 @@ export function TimelinePanel({ isOpen, onClose }: TimelinePanelProps) {
 
     displayEvents.forEach((event) => {
       try {
-        const date = new Date(event.date);
+        const date = asCalendarDay(event.date);
+        if (isNaN(date.getTime())) return; // skip invalid dates (toISOString() used to throw)
         let key: string;
         let label: string;
 
         switch (zoomLevel) {
           case 'day':
-            key = date.toISOString().split('T')[0];
+            key = localDateString(date);
             label = formatDate(event.date);
             break;
           case 'week': {
             const weekStart = new Date(date);
             weekStart.setDate(date.getDate() - date.getDay());
-            key = weekStart.toISOString().split('T')[0];
-            label = `Week of ${formatDate(weekStart.toISOString())}`;
+            key = localDateString(weekStart);
+            label = `Week of ${formatDate(key)}`;
             break;
           }
           case 'month':
@@ -158,7 +168,7 @@ export function TimelinePanel({ isOpen, onClose }: TimelinePanelProps) {
             label = String(date.getFullYear());
             break;
           default:
-            key = date.toISOString().split('T')[0];
+            key = localDateString(date);
             label = formatDate(event.date);
         }
 
@@ -252,7 +262,7 @@ export function TimelinePanel({ isOpen, onClose }: TimelinePanelProps) {
             <div className="text-center py-8">
               <p className="text-red-400 text-sm">{error}</p>
               <button
-                onClick={loadTimeline}
+                onClick={() => void loadTimeline()}
                 className="mt-2 text-accent text-sm hover:underline"
               >
                 Retry

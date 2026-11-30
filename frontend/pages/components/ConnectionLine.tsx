@@ -142,13 +142,25 @@ function lineIntersectsRect(p1: Point, p2: Point, rect: Rect): boolean {
          segmentsIntersect(p1, p2, { x: right, y: top }, { x: right, y: bottom });
 }
 
+// The segments of a path, in order: [path[0], path[1]], [path[1], path[2]], ...
+// (none for fewer than two points)
+function segments(path: Point[]): [Point, Point][] {
+  const result: [Point, Point][] = [];
+  let prev: Point | undefined;
+  for (const p of path) {
+    if (prev) result.push([prev, p]);
+    prev = p;
+  }
+  return result;
+}
+
 // Check if a path (array of points) intersects any node - uses spatial index for O(log n) lookups
 function pathIntersectsNodesIndexed(path: Point[], spatialIndex: SpatialIndex): number {
   let count = 0;
-  for (let i = 0; i < path.length - 1; i++) {
-    const relevantRects = getRelevantObstacles(spatialIndex, path[i], path[i + 1]);
+  for (const [p1, p2] of segments(path)) {
+    const relevantRects = getRelevantObstacles(spatialIndex, p1, p2);
     for (const rect of relevantRects) {
-      if (lineIntersectsRect(path[i], path[i + 1], rect)) {
+      if (lineIntersectsRect(p1, p2, rect)) {
         count++;
       }
     }
@@ -159,9 +171,7 @@ function pathIntersectsNodesIndexed(path: Point[], spatialIndex: SpatialIndex): 
 // Check if a path passes behind any node - uses spatial index and reduced sampling
 function pathBehindNodesIndexed(path: Point[], spatialIndex: SpatialIndex): number {
   let count = 0;
-  for (let i = 0; i < path.length - 1; i++) {
-    const p1 = path[i];
-    const p2 = path[i + 1];
+  for (const [p1, p2] of segments(path)) {
     const relevantRects = getRelevantObstacles(spatialIndex, p1, p2);
 
     for (const rect of relevantRects) {
@@ -182,9 +192,11 @@ function pathBehindNodesIndexed(path: Point[], spatialIndex: SpatialIndex): numb
 // Count self-intersections in a path
 function countSelfIntersections(path: Point[]): number {
   let count = 0;
-  for (let i = 0; i < path.length - 1; i++) {
-    for (let j = i + 2; j < path.length - 1; j++) {
-      if (segmentsIntersect(path[i], path[i + 1], path[j], path[j + 1])) {
+  const segs = segments(path);
+  // every segment against each later one that is not its neighbour
+  for (const [i, [a1, a2]] of segs.entries()) {
+    for (const [b1, b2] of segs.slice(i + 2)) {
+      if (segmentsIntersect(a1, a2, b1, b2)) {
         count++;
       }
     }
@@ -195,9 +207,9 @@ function countSelfIntersections(path: Point[]): number {
 // Calculate total path length
 function pathLength(path: Point[]): number {
   let length = 0;
-  for (let i = 0; i < path.length - 1; i++) {
-    const dx = path[i + 1].x - path[i].x;
-    const dy = path[i + 1].y - path[i].y;
+  for (const [p1, p2] of segments(path)) {
+    const dx = p2.x - p1.x;
+    const dy = p2.y - p1.y;
     length += Math.sqrt(dx * dx + dy * dy);
   }
   return length;
@@ -414,9 +426,10 @@ function findBestRouteIndexed(
   candidates: Point[][],
   spatialIndex: SpatialIndex
 ): Point[] {
-  if (candidates.length === 0) return [];
+  const firstCandidate = candidates[0];
+  if (!firstCandidate) return [];
 
-  let bestRoute = candidates[0];
+  let bestRoute = firstCandidate;
   let bestScore = Infinity;
 
   // Limit candidates to prevent explosion with many obstacles
@@ -437,15 +450,15 @@ function findBestRouteIndexed(
 
 // Simplify path by removing redundant collinear points
 function simplifyPath(path: Point[]): Point[] {
-  if (path.length <= 2) return path;
+  const first = path[0];
+  const last = path[path.length - 1];
+  if (path.length <= 2 || !first || !last) return path;
 
-  const result: Point[] = [path[0]];
+  const result: Point[] = [first];
+  let prev = first; // the last point kept
 
-  for (let i = 1; i < path.length - 1; i++) {
-    const prev = result[result.length - 1];
-    const curr = path[i];
-    const next = path[i + 1];
-
+  // Each interior point with its successor (the segments after the first)
+  for (const [curr, next] of segments(path).slice(1)) {
     // Check if current point is collinear with prev and next
     const dx1 = curr.x - prev.x;
     const dy1 = curr.y - prev.y;
@@ -456,10 +469,11 @@ function simplifyPath(path: Point[]): Point[] {
     const isCollinear = Math.abs(dx1 * dy2 - dy1 * dx2) < 0.1;
     if (!isCollinear) {
       result.push(curr);
+      prev = curr;
     }
   }
 
-  result.push(path[path.length - 1]);
+  result.push(last);
   return result;
 }
 
@@ -529,28 +543,27 @@ function getAnchorLeadOut(anchor: Point, anchorType: string): Point {
 
 // Remove duplicate consecutive points and collinear points from a path
 function cleanupPath(path: Point[]): Point[] {
-  if (path.length <= 2) return path;
+  const first = path[0];
+  if (path.length <= 2 || !first) return path;
 
   // First pass: remove duplicate consecutive points
-  const deduplicated: Point[] = [path[0]];
-  for (let i = 1; i < path.length; i++) {
-    const prev = deduplicated[deduplicated.length - 1];
-    const curr = path[i];
+  const deduplicated: Point[] = [first];
+  let lastKept = first;
+  for (const curr of path.slice(1)) {
     // Skip if same position (within tolerance)
-    if (Math.abs(curr.x - prev.x) > 0.1 || Math.abs(curr.y - prev.y) > 0.1) {
+    if (Math.abs(curr.x - lastKept.x) > 0.1 || Math.abs(curr.y - lastKept.y) > 0.1) {
       deduplicated.push(curr);
+      lastKept = curr;
     }
   }
 
   if (deduplicated.length <= 2) return deduplicated;
 
-  // Second pass: remove collinear points
-  const result: Point[] = [deduplicated[0]];
-  for (let i = 1; i < deduplicated.length - 1; i++) {
-    const prev = result[result.length - 1];
-    const curr = deduplicated[i];
-    const next = deduplicated[i + 1];
-
+  // Second pass: remove collinear points (deduplicated runs from `first` to `lastKept`)
+  const result: Point[] = [first];
+  let prev = first; // the last point kept
+  // Each interior point with its successor (the segments after the first)
+  for (const [curr, next] of segments(deduplicated).slice(1)) {
     // Check if current point is collinear with prev and next
     const dx1 = curr.x - prev.x;
     const dy1 = curr.y - prev.y;
@@ -561,9 +574,10 @@ function cleanupPath(path: Point[]): Point[] {
     const cross = Math.abs(dx1 * dy2 - dy1 * dx2);
     if (cross > 0.1) {
       result.push(curr);
+      prev = curr;
     }
   }
-  result.push(deduplicated[deduplicated.length - 1]);
+  result.push(lastKept);
 
   return result;
 }
@@ -586,10 +600,10 @@ function buildOrthogonalPathWithStubs(
   // Get the first waypoint after 'from' (if any middle waypoints exist)
   const middleWaypoints = waypoints.slice(1, -1);
 
-  if (middleWaypoints.length > 0) {
-    const firstWaypoint = middleWaypoints[0];
-    const lastWaypoint = middleWaypoints[middleWaypoints.length - 1];
+  const firstWaypoint = middleWaypoints[0];
+  const lastWaypoint = middleWaypoints[middleWaypoints.length - 1];
 
+  if (firstWaypoint && lastWaypoint) {
     // Add transition point after fromStub to ensure 90-degree turn
     // If stub is vertical, we need to turn horizontal first (match waypoint's X)
     // If stub is horizontal, we need to turn vertical first (match waypoint's Y)
@@ -868,10 +882,12 @@ export const ConnectionLine = memo(function ConnectionLine({
   const fromNode = nodes.find((n) => n.record_id === connection.from_node_id);
   const toNode = nodes.find((n) => n.record_id === connection.to_node_id);
 
-  // Stable exclude IDs for source/target nodes
+  // Stable exclude IDs for source/target nodes (keyed on the ids, not the node objects)
+  const fromNodeId = fromNode?.record_id;
+  const toNodeId = toNode?.record_id;
   const excludeIds = useMemo(
-    () => fromNode && toNode ? [fromNode.record_id, toNode.record_id] : [],
-    [fromNode?.record_id, toNode?.record_id]
+    () => fromNodeId !== undefined && toNodeId !== undefined ? [fromNodeId, toNodeId] : [],
+    [fromNodeId, toNodeId]
   );
 
   // Create stable cache key for obstacles (excluding source/target)

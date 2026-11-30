@@ -40,32 +40,18 @@ class ConnectionUpdated implements ShouldBroadcast
     /**
      * Get the data to broadcast.
      *
+     * Ids and geometry only — see ConnectionAdded::broadcastWith(): REST masks what was written
+     * about the relationship per viewer, so clients refetch instead of trusting a shared payload.
+     *
      * @return array<string, mixed>
      */
     public function broadcastWith(): array
     {
         return [
-            'connection' => [
-                'record_id' => $this->investigationConnection->record_id,
-                'investigation_id' => $this->investigationConnection->investigation_id,
-                'from_node_id' => $this->investigationConnection->from_node_id,
-                'to_node_id' => $this->investigationConnection->to_node_id,
-                'from_side' => $this->investigationConnection->from_side,
-                'to_side' => $this->investigationConnection->to_side,
-                'style' => $this->investigationConnection->style,
-                'path_type' => $this->investigationConnection->path_type,
-                'color' => $this->investigationConnection->color,
-                'thickness' => (float) $this->investigationConnection->thickness,
-                'arrow_type' => $this->investigationConnection->arrow_type,
-                'relationship_type' => $this->investigationConnection->relationship_type,
-                'relationship_label' => $this->investigationConnection->relationship_label,
-                'sentiment' => $this->investigationConnection->sentiment,
-                'weight' => $this->investigationConnection->weight,
-                'notes' => $this->investigationConnection->notes,
-            ],
+            'connection' => ConnectionBroadcast::geometry($this->investigationConnection),
             'user' => [
-                'record_id' => $this->user->record_id,
-                'username' => $this->user->username,
+                'record_id' => $this->user->getRecordId(),
+                'username' => $this->user->getUsername(),
             ],
             'timestamp' => now()->toISOString(),
         ];

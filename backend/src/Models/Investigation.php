@@ -9,7 +9,10 @@ use NewSolari\Core\Entity\Traits\HasTags;
 use NewSolari\Core\Entity\Traits\HasUnifiedRelationships;
 use NewSolari\Core\Entity\Traits\Shareable;
 use NewSolari\Core\Entity\Traits\SoftDeletes;
+use NewSolari\Investigations\Support\StoredNumber;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /**
  * Investigation model - container for linked entities on a canvas.
@@ -35,6 +38,8 @@ class Investigation extends BaseEntity
 
     /**
      * Relationships to cascade soft delete.
+     *
+     * @var list<string>
      */
     protected static array $cascadeOnDelete = ['nodes', 'connections', 'drawings'];
 
@@ -125,13 +130,15 @@ class Investigation extends BaseEntity
         'lead_investigator_name' => 'nullable|string|max:255',
         'case_type' => 'nullable|string|max:100',
         'jurisdiction' => 'nullable|string|max:100',
-        'location' => 'nullable|string|max:500',
+        'location' => 'nullable|string|max:255', // varchar(255), as related_cases (500 failed at the INSERT on MySQL)
         'agency' => 'nullable|string|max:255',
         'is_confidential' => 'boolean',
         'is_sensitive' => 'boolean',
         'access_level' => 'nullable|string|max:50',
-        'tags' => 'nullable|string|max:500',
-        'related_cases' => 'nullable|string|max:500',
+        'tags' => 'nullable|string|max:255', // the column is a varchar(255): 500 failed at the INSERT on MySQL
+        // varchar(255) as well; not in the SPA's form or the API rules (InvestigationsPlugin), so
+        // only code writes it, through these rules (InvestigationColumnLengthRulesTest)
+        'related_cases' => 'nullable|string|max:255',
         'created_by' => 'sometimes|string|max:36|exists:identity_users,record_id',
         'updated_by' => 'nullable|string|max:36|exists:identity_users,record_id',
     ];
@@ -185,15 +192,40 @@ class Investigation extends BaseEntity
         parent::boot();
 
         // Auto-generate case_number if not provided
-        static::creating(function ($investigation) {
+        static::creating(function (Investigation $investigation) {
             if (empty($investigation->case_number)) {
-                $investigation->case_number = self::generateCaseNumber();
+                $investigation->case_number = self::unusedCaseNumber($investigation);
             }
         });
     }
 
+    /** Draws before the create goes ahead with a number that is taken (and the unique index refuses it). */
+    private const CASE_NUMBER_ATTEMPTS = 5;
+
+    /**
+     * A generated case number nobody in the investigation's partition has: the unique index is
+     * (partition_id, case_number) and it holds soft-deleted investigations too, so the check reads
+     * the table, not the model's not-deleted scope. Two creates racing past the check with the
+     * same draw (36^6 suffixes per second) still meet the index (InvestigationCaseNumberGenerationTest).
+     */
+    private static function unusedCaseNumber(Investigation $investigation): string
+    {
+        for ($attempt = 1; ; $attempt++) {
+            $number = self::generateCaseNumber();
+            $taken = DB::table($investigation->getTable())
+                ->where('partition_id', $investigation->partitionIdOrNull())
+                ->where('case_number', $number)
+                ->exists();
+            if (! $taken || $attempt >= self::CASE_NUMBER_ATTEMPTS) {
+                return $number;
+            }
+        }
+    }
+
     /**
      * Get the nodes for this investigation.
+     *
+     * @return HasMany<InvestigationNode, $this>
      */
     public function nodes(): HasMany
     {
@@ -202,6 +234,8 @@ class Investigation extends BaseEntity
 
     /**
      * Get the connections for this investigation.
+     *
+     * @return HasMany<InvestigationConnection, $this>
      */
     public function connections(): HasMany
     {
@@ -210,6 +244,8 @@ class Investigation extends BaseEntity
 
     /**
      * Get the drawings/annotations for this investigation.
+     *
+     * @return HasMany<InvestigationDrawing, $this>
      */
     public function drawings(): HasMany
     {
@@ -218,14 +254,18 @@ class Investigation extends BaseEntity
 
     /**
      * Get the creator of this investigation.
+     *
+     * @return \Illuminate\Database\Eloquent\Relations\BelongsTo<IdentityUser, $this>
      */
-    public function creator()
+    public function creator(): \Illuminate\Database\Eloquent\Relations\BelongsTo
     {
         return $this->belongsTo(IdentityUser::class, 'created_by', 'record_id');
     }
 
     /**
      * Get the investigation's status info.
+     *
+     * @return array{icon: string, color: string, label: string}
      */
     public function getStatusInfoAttribute(): array
     {
@@ -242,6 +282,8 @@ class Investigation extends BaseEntity
 
     /**
      * Get the investigation's priority info.
+     *
+     * @return array{icon: string, color: string, label: string}
      */
     public function getPriorityInfoAttribute(): array
     {
@@ -298,7 +340,8 @@ class Investigation extends BaseEntity
      */
     public function getCanvasZoomAttribute(): float
     {
-        return $this->canvas_state['zoom'] ?? 1.0;
+        // canvas_state is stored as sent (validateCanvasStateData(): 'numeric', so "1.5" too)
+        return StoredNumber::of($this->canvas_state ?? [], 'zoom', 1.0, 'canvas_state');
     }
 
     /**
@@ -306,7 +349,7 @@ class Investigation extends BaseEntity
      */
     public function getCanvasPanXAttribute(): float
     {
-        return $this->canvas_state['panX'] ?? 0.0;
+        return StoredNumber::of($this->canvas_state ?? [], 'panX', 0.0, 'canvas_state');
     }
 
     /**
@@ -314,11 +357,13 @@ class Investigation extends BaseEntity
      */
     public function getCanvasPanYAttribute(): float
     {
-        return $this->canvas_state['panY'] ?? 0.0;
+        return StoredNumber::of($this->canvas_state ?? [], 'panY', 0.0, 'canvas_state');
     }
 
     /**
      * Update the canvas state.
+     *
+     * @param array<string, mixed> $state
      */
     public function updateCanvasState(array $state): bool
     {
@@ -329,14 +374,16 @@ class Investigation extends BaseEntity
 
     /**
      * Get all entity IDs currently on the canvas.
+     *
+     * @return array<int, array{type: string, id: string}>
      */
     public function getLinkedEntityIds(): array
     {
         return $this->nodes()
             ->select(['entity_type', 'entity_id'])
             ->get()
-            ->map(fn($node) => ['type' => $node->entity_type, 'id' => $node->entity_id])
-            ->toArray();
+            ->map(fn (InvestigationNode $node): array => ['type' => $node->entity_type, 'id' => $node->entity_id])
+            ->all();
     }
 
     /**
@@ -351,16 +398,15 @@ class Investigation extends BaseEntity
     }
 
     /**
-     * Generate a unique case number.
+     * A case number, INV-<year>-<mdHis>-<six random letters/digits>. The suffix is Str::random()
+     * (random_bytes); it was md5(uniqid()) cut to four hex digits, the clock rather than a random
+     * source. Whether the number is free is unusedCaseNumber()'s question.
      */
     public static function generateCaseNumber(): string
     {
-        $prefix = 'INV';
-        $year = date('Y');
-        $timestamp = now()->format('mdHis');
-        $random = strtoupper(substr(md5(uniqid()), 0, 4));
+        $now = now();
 
-        return "{$prefix}-{$year}-{$timestamp}-{$random}";
+        return 'INV-'.$now->format('Y').'-'.$now->format('mdHis').'-'.strtoupper(Str::random(6));
     }
 
     /**
@@ -370,12 +416,12 @@ class Investigation extends BaseEntity
     public function canAccess(IdentityUserContract $user, string $action = 'read'): bool
     {
         // System admins can do anything
-        if ($user->is_system_user) {
+        if ($user->isSystemUser()) {
             return true;
         }
 
         // Must be in same partition
-        if ($user->partition_id !== $this->partition_id) {
+        if ($user->getPartitionId() !== $this->partition_id) {
             return false;
         }
 
@@ -385,7 +431,7 @@ class Investigation extends BaseEntity
         }
 
         // Check ownership
-        if ($this->created_by === $user->record_id) {
+        if ($this->created_by === $user->getRecordId()) {
             return true;
         }
 
@@ -407,7 +453,7 @@ class Investigation extends BaseEntity
      * Get broadcast channel info for WebSocket access revocation.
      * Used by Shareable trait to notify clients when shares are revoked.
      *
-     * @return array|null Array with 'type' and 'id' keys for the channel
+     * @return array{type: string, id: string}|null Array with 'type' and 'id' keys for the channel
      */
     protected function getBroadcastChannelInfo(): ?array
     {

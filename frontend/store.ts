@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { toast } from '@/store/toastStore';
+import { getErrorMessage } from '@/utils/errorUtils';
 import type {
   Investigation,
   InvestigationCreateInput,
@@ -35,7 +36,7 @@ const generateUserColor = (): string => {
     '#3b82f6', '#6366f1', '#8b5cf6', '#a855f7', '#d946ef',
     '#ec4899', '#f43f5e',
   ];
-  return colors[Math.floor(Math.random() * colors.length)];
+  return colors[Math.floor(Math.random() * colors.length)] ?? '#3b82f6';
 };
 
 interface InvestigationsState {
@@ -98,8 +99,10 @@ interface InvestigationsState {
   // ============================================
   // List View Actions
   // ============================================
-  loadInvestigations: (params?: { page?: number; per_page?: number; status?: string; folder_id?: string }) => Promise<void>;
-  searchInvestigations: (query: string, page?: number, folderId?: string) => Promise<void>;
+  /** false when the request failed (`error` says why) */
+  loadInvestigations: (params?: { page?: number; per_page?: number; status?: string; folder_id?: string }) => Promise<boolean>;
+  /** false when the request failed (`error` says why) */
+  searchInvestigations: (query: string, page?: number, folderId?: string) => Promise<boolean>;
   loadStatistics: () => Promise<void>;
   createInvestigation: (data: InvestigationCreateInput) => Promise<Investigation | null>;
   updateInvestigation: (id: string, data: InvestigationUpdateInput) => Promise<Investigation | null>;
@@ -255,9 +258,11 @@ export const useInvestigationsStore = create<InvestigationsState>((set, get) => 
         pagination: result.pagination,
         listLoading: false,
       });
+      return true;
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to load investigations';
+      const message = getErrorMessage(err, 'Failed to load investigations');
       set({ listLoading: false, error: message });
+      return false;
     }
   },
 
@@ -274,9 +279,11 @@ export const useInvestigationsStore = create<InvestigationsState>((set, get) => 
         pagination: result.pagination,
         listLoading: false,
       });
+      return true;
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to search investigations';
+      const message = getErrorMessage(err, 'Failed to search investigations');
       set({ listLoading: false, error: message });
+      return false;
     }
   },
 
@@ -299,7 +306,7 @@ export const useInvestigationsStore = create<InvestigationsState>((set, get) => 
       }));
       return investigation;
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to create investigation';
+      const message = getErrorMessage(err, 'Failed to create investigation');
       set({ isSaving: false, error: message });
       return null;
     }
@@ -321,7 +328,7 @@ export const useInvestigationsStore = create<InvestigationsState>((set, get) => 
       }));
       return investigation;
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to update investigation';
+      const message = getErrorMessage(err, 'Failed to update investigation');
       set({ isSaving: false, error: message });
       return null;
     }
@@ -338,7 +345,7 @@ export const useInvestigationsStore = create<InvestigationsState>((set, get) => 
       }));
       return true;
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to delete investigation';
+      const message = getErrorMessage(err, 'Failed to delete investigation');
       set({ error: message });
       return false;
     }
@@ -390,7 +397,7 @@ export const useInvestigationsStore = create<InvestigationsState>((set, get) => 
         graphLoading: false,
       });
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to load investigation';
+      const message = getErrorMessage(err, 'Failed to load investigation');
       set({ graphLoading: false, error: message });
     }
   },
@@ -413,7 +420,7 @@ export const useInvestigationsStore = create<InvestigationsState>((set, get) => 
         graphLoading: false,
       });
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to load graph';
+      const message = getErrorMessage(err, 'Failed to load graph');
       set({ graphLoading: false, error: message });
     }
   },
@@ -557,7 +564,7 @@ export const useInvestigationsStore = create<InvestigationsState>((set, get) => 
         isSaving: false,
       }));
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to apply layout';
+      const message = getErrorMessage(err, 'Failed to apply layout');
       set({ isSaving: false, error: message });
     }
   },
@@ -737,7 +744,7 @@ export const useInvestigationsStore = create<InvestigationsState>((set, get) => 
       set((state) => ({ nodes: [...state.nodes, node] }));
       return node;
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to add node';
+      const message = getErrorMessage(err, 'Failed to add node');
       set({ error: message });
       throw err; // Rethrow so caller can handle (e.g., show specific error to user)
     }
@@ -793,7 +800,7 @@ export const useInvestigationsStore = create<InvestigationsState>((set, get) => 
       clearTimeout(positionSaveTimeout);
     }
     positionSaveTimeout = setTimeout(() => {
-      get().saveNodePositions();
+      void get().saveNodePositions(); // catches its own errors (rollback + toast)
     }, 300);
   },
 
@@ -878,7 +885,7 @@ export const useInvestigationsStore = create<InvestigationsState>((set, get) => 
       set((state) => ({ nodes: [...state.nodes, ...result.nodes] }));
       return { added: result.added, skipped: result.skipped };
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to bulk add nodes';
+      const message = getErrorMessage(err, 'Failed to bulk add nodes');
       set({ error: message });
       return { added: 0, skipped: 0 };
     }
@@ -1011,7 +1018,7 @@ export const useInvestigationsStore = create<InvestigationsState>((set, get) => 
       set((state) => ({ drawings: [...state.drawings, drawing] }));
       return drawing;
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to add drawing';
+      const message = getErrorMessage(err, 'Failed to add drawing');
       set({ error: message });
       return null;
     }
@@ -1091,7 +1098,7 @@ export const useInvestigationsStore = create<InvestigationsState>((set, get) => 
         return { drawings: [...otherDrawings, ...result.drawings] };
       });
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to save drawings';
+      const message = getErrorMessage(err, 'Failed to save drawings');
       set({ error: message });
     }
   },
