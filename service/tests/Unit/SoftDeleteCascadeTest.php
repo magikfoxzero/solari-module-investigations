@@ -10,6 +10,7 @@ use NewSolari\Investigations\Models\InvestigationDrawing;
 use NewSolari\Investigations\Models\InvestigationNode;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
+use PHPUnit\Framework\Attributes\Test;
 
 class SoftDeleteCascadeTest extends TestCase
 {
@@ -39,7 +40,7 @@ class SoftDeleteCascadeTest extends TestCase
         $this->user->setSystemUser(true);
     }
 
-    /** @test */
+    #[Test]
     public function it_cascades_investigation_soft_delete_to_nodes_connections_drawings()
     {
         $investigation = Investigation::createWithValidation([

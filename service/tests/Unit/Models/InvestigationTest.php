@@ -10,6 +10,7 @@ use NewSolari\Investigations\Models\InvestigationNode;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
+use PHPUnit\Framework\Attributes\Test;
 
 class InvestigationTest extends TestCase
 {
@@ -39,7 +40,7 @@ class InvestigationTest extends TestCase
         ]);
     }
 
-    /** @test */
+    #[Test]
     public function it_can_create_an_investigation()
     {
         $investigation = Investigation::create([
@@ -59,7 +60,7 @@ class InvestigationTest extends TestCase
         $this->assertEquals(Investigation::PRIORITY_HIGH, $investigation->priority);
     }
 
-    /** @test */
+    #[Test]
     public function it_has_correct_status_constants()
     {
         $this->assertEquals('open', Investigation::STATUS_OPEN);
@@ -70,7 +71,7 @@ class InvestigationTest extends TestCase
         $this->assertEquals('archived', Investigation::STATUS_ARCHIVED);
     }
 
-    /** @test */
+    #[Test]
     public function it_has_correct_priority_constants()
     {
         $this->assertEquals('low', Investigation::PRIORITY_LOW);
@@ -79,7 +80,7 @@ class InvestigationTest extends TestCase
         $this->assertEquals('critical', Investigation::PRIORITY_CRITICAL);
     }
 
-    /** @test */
+    #[Test]
     public function it_has_correct_layout_constants()
     {
         $this->assertEquals('freeform', Investigation::LAYOUT_FREEFORM);
@@ -90,7 +91,7 @@ class InvestigationTest extends TestCase
         $this->assertEquals('force-directed', Investigation::LAYOUT_FORCE);
     }
 
-    /** @test */
+    #[Test]
     public function it_returns_correct_status_info()
     {
         $investigation = Investigation::create([
@@ -110,7 +111,7 @@ class InvestigationTest extends TestCase
         $this->assertEquals('Open', $statusInfo['label']);
     }
 
-    /** @test */
+    #[Test]
     public function it_returns_correct_priority_info()
     {
         $investigation = Investigation::create([
@@ -130,7 +131,7 @@ class InvestigationTest extends TestCase
         $this->assertEquals('Critical', $priorityInfo['label']);
     }
 
-    /** @test */
+    #[Test]
     public function it_can_store_and_retrieve_canvas_state()
     {
         $investigation = Investigation::create([
@@ -147,7 +148,7 @@ class InvestigationTest extends TestCase
         $this->assertEquals(-50, $investigation->canvas_pan_y);
     }
 
-    /** @test */
+    #[Test]
     public function it_returns_default_canvas_values_when_not_set()
     {
         $investigation = Investigation::create([
@@ -163,7 +164,7 @@ class InvestigationTest extends TestCase
         $this->assertEquals(0.0, $investigation->canvas_pan_y);
     }
 
-    /** @test */
+    #[Test]
     public function it_can_update_canvas_state()
     {
         $investigation = Investigation::create([
@@ -184,7 +185,7 @@ class InvestigationTest extends TestCase
         $this->assertEquals(0, $investigation->canvas_pan_y); // Preserved from original
     }
 
-    /** @test */
+    #[Test]
     public function it_detects_overdue_investigations()
     {
         $overdueInvestigation = Investigation::create([
@@ -213,7 +214,7 @@ class InvestigationTest extends TestCase
         $this->assertFalse($closedInvestigation->is_overdue);
     }
 
-    /** @test */
+    #[Test]
     public function it_not_overdue_without_due_date()
     {
         $investigation = Investigation::create([
@@ -228,7 +229,7 @@ class InvestigationTest extends TestCase
         $this->assertFalse($investigation->is_overdue);
     }
 
-    /** @test */
+    #[Test]
     public function it_has_nodes_relationship()
     {
         $investigation = Investigation::create([
@@ -265,7 +266,7 @@ class InvestigationTest extends TestCase
         $this->assertCount(2, $investigation->nodes);
     }
 
-    /** @test */
+    #[Test]
     public function it_can_check_if_entity_exists_on_canvas()
     {
         $entityId = (string) \Str::uuid();
@@ -294,7 +295,7 @@ class InvestigationTest extends TestCase
         $this->assertFalse($investigation->hasEntity('place', $entityId));
     }
 
-    /** @test */
+    #[Test]
     public function it_can_get_linked_entity_ids()
     {
         $entityId1 = (string) \Str::uuid();
@@ -337,7 +338,7 @@ class InvestigationTest extends TestCase
         $this->assertContains(['type' => 'event', 'id' => $entityId2], $linkedEntities);
     }
 
-    /** @test */
+    #[Test]
     public function it_has_connections_relationship()
     {
         $investigation = Investigation::create([
@@ -384,7 +385,7 @@ class InvestigationTest extends TestCase
         $this->assertCount(1, $investigation->connections);
     }
 
-    /** @test */
+    #[Test]
     public function it_has_creator_relationship()
     {
         $investigation = Investigation::create([
@@ -399,7 +400,7 @@ class InvestigationTest extends TestCase
         $this->assertEquals($this->user->record_id, $investigation->creator->record_id);
     }
 
-    /** @test */
+    #[Test]
     public function it_casts_dates_correctly()
     {
         $startDate = Carbon::now()->subDays(5);
@@ -421,7 +422,7 @@ class InvestigationTest extends TestCase
         $this->assertTrue($investigation->due_date->isSameDay($dueDate));
     }
 
-    /** @test */
+    #[Test]
     public function it_uses_shareable_trait()
     {
         $investigation = new Investigation();
@@ -431,7 +432,7 @@ class InvestigationTest extends TestCase
         $this->assertTrue(method_exists($investigation, 'userHasShareAccess'));
     }
 
-    /** @test */
+    #[Test]
     public function it_uses_has_unified_relationships_trait()
     {
         $investigation = new Investigation();
@@ -446,7 +447,7 @@ class InvestigationTest extends TestCase
     // canAccess Method Tests (WebSocket Authorization)
     // =========================================================================
 
-    /** @test */
+    #[Test]
     public function can_access_returns_true_for_system_user()
     {
         $systemUser = IdentityUser::create([
@@ -473,7 +474,7 @@ class InvestigationTest extends TestCase
         $this->assertTrue($investigation->canAccess($systemUser, 'delete'));
     }
 
-    /** @test */
+    #[Test]
     public function can_access_returns_false_for_different_partition()
     {
         $otherPartition = IdentityPartition::create([
@@ -503,7 +504,7 @@ class InvestigationTest extends TestCase
         $this->assertFalse($investigation->canAccess($otherUser, 'read'));
     }
 
-    /** @test */
+    #[Test]
     public function can_access_returns_true_for_owner()
     {
         $investigation = Investigation::create([
@@ -520,7 +521,7 @@ class InvestigationTest extends TestCase
         $this->assertTrue($investigation->canAccess($this->user, 'delete'));
     }
 
-    /** @test */
+    #[Test]
     public function can_access_returns_true_for_public_read()
     {
         $otherUser = IdentityUser::create([
@@ -544,7 +545,7 @@ class InvestigationTest extends TestCase
         $this->assertTrue($investigation->canAccess($otherUser, 'read'));
     }
 
-    /** @test */
+    #[Test]
     public function can_access_returns_false_for_public_write()
     {
         $otherUser = IdentityUser::create([
@@ -570,7 +571,7 @@ class InvestigationTest extends TestCase
         $this->assertFalse($investigation->canAccess($otherUser, 'delete'));
     }
 
-    /** @test */
+    #[Test]
     public function can_access_returns_false_for_private_investigation()
     {
         $otherUser = IdentityUser::create([
@@ -596,7 +597,7 @@ class InvestigationTest extends TestCase
         $this->assertFalse($investigation->canAccess($otherUser, 'delete'));
     }
 
-    /** @test */
+    #[Test]
     public function can_access_returns_true_for_shared_user()
     {
         $sharedUser = IdentityUser::create([
@@ -623,7 +624,7 @@ class InvestigationTest extends TestCase
         $this->assertTrue($investigation->canAccess($sharedUser, 'read'));
     }
 
-    /** @test */
+    #[Test]
     public function can_access_returns_true_for_shared_edit_permission()
     {
         $sharedUser = IdentityUser::create([

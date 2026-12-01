@@ -8,6 +8,7 @@ use NewSolari\Investigations\Models\Investigation;
 use NewSolari\Investigations\Models\InvestigationDrawing;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
+use PHPUnit\Framework\Attributes\Test;
 
 class InvestigationDrawingTest extends TestCase
 {
@@ -45,7 +46,7 @@ class InvestigationDrawingTest extends TestCase
         ]);
     }
 
-    /** @test */
+    #[Test]
     public function it_can_create_a_drawing()
     {
         $drawing = InvestigationDrawing::create([
@@ -63,7 +64,7 @@ class InvestigationDrawingTest extends TestCase
         $this->assertEquals(3.5, (float) $drawing->size);
     }
 
-    /** @test */
+    #[Test]
     public function it_auto_generates_uuid()
     {
         $drawing = InvestigationDrawing::create([
@@ -77,7 +78,7 @@ class InvestigationDrawingTest extends TestCase
         $this->assertTrue(\Str::isUuid($drawing->record_id));
     }
 
-    /** @test */
+    #[Test]
     public function it_uses_provided_uuid_if_set()
     {
         $customUuid = (string) \Str::uuid();
@@ -92,7 +93,7 @@ class InvestigationDrawingTest extends TestCase
         $this->assertEquals($customUuid, $drawing->record_id);
     }
 
-    /** @test */
+    #[Test]
     public function it_has_investigation_relationship()
     {
         $drawing = InvestigationDrawing::create([
@@ -106,7 +107,7 @@ class InvestigationDrawingTest extends TestCase
         $this->assertEquals($this->investigation->record_id, $drawing->investigation->record_id);
     }
 
-    /** @test */
+    #[Test]
     public function it_casts_points_to_array()
     {
         $points = [['x' => 10, 'y' => 20], ['x' => 30, 'y' => 40], ['x' => 50, 'y' => 60]];
@@ -122,7 +123,7 @@ class InvestigationDrawingTest extends TestCase
         $this->assertEquals($points, $drawing->points);
     }
 
-    /** @test */
+    #[Test]
     public function it_calculates_bounds_correctly()
     {
         $drawing = InvestigationDrawing::create([
@@ -147,7 +148,7 @@ class InvestigationDrawingTest extends TestCase
         $this->assertEquals(60, $bounds['height']); // 80 - 20
     }
 
-    /** @test */
+    #[Test]
     public function it_returns_null_bounds_for_empty_points()
     {
         $drawing = InvestigationDrawing::create([
@@ -160,7 +161,7 @@ class InvestigationDrawingTest extends TestCase
         $this->assertNull($drawing->bounds);
     }
 
-    /** @test */
+    #[Test]
     public function it_returns_null_bounds_for_model_with_no_valid_points()
     {
         // Test the attribute directly on a model instance without persisting
@@ -175,7 +176,7 @@ class InvestigationDrawingTest extends TestCase
         $this->assertNull($drawing->bounds);
     }
 
-    /** @test */
+    #[Test]
     public function it_skips_invalid_points_when_calculating_bounds()
     {
         $drawing = InvestigationDrawing::create([
@@ -200,7 +201,7 @@ class InvestigationDrawingTest extends TestCase
         $this->assertEquals(40, $bounds['bottom']);
     }
 
-    /** @test */
+    #[Test]
     public function it_calculates_center_correctly()
     {
         $drawing = InvestigationDrawing::create([
@@ -220,7 +221,7 @@ class InvestigationDrawingTest extends TestCase
         $this->assertEquals(25, $center['y']); // 0 + (50/2)
     }
 
-    /** @test */
+    #[Test]
     public function it_returns_null_center_for_empty_points()
     {
         $drawing = InvestigationDrawing::create([
@@ -233,7 +234,7 @@ class InvestigationDrawingTest extends TestCase
         $this->assertNull($drawing->center);
     }
 
-    /** @test */
+    #[Test]
     public function it_returns_correct_stroke_dash_array_for_solid()
     {
         $drawing = InvestigationDrawing::create([
@@ -247,7 +248,7 @@ class InvestigationDrawingTest extends TestCase
         $this->assertEquals('none', $drawing->stroke_dash_array);
     }
 
-    /** @test */
+    #[Test]
     public function it_returns_correct_stroke_dash_array_for_dashed()
     {
         $drawing = InvestigationDrawing::create([
@@ -261,7 +262,7 @@ class InvestigationDrawingTest extends TestCase
         $this->assertEquals('8,4', $drawing->stroke_dash_array);
     }
 
-    /** @test */
+    #[Test]
     public function it_returns_correct_stroke_dash_array_for_dotted()
     {
         $drawing = InvestigationDrawing::create([
@@ -275,7 +276,7 @@ class InvestigationDrawingTest extends TestCase
         $this->assertEquals('2,4', $drawing->stroke_dash_array);
     }
 
-    /** @test */
+    #[Test]
     public function it_returns_none_stroke_dash_array_for_null_style()
     {
         $drawing = InvestigationDrawing::create([
@@ -288,7 +289,7 @@ class InvestigationDrawingTest extends TestCase
         $this->assertEquals('none', $drawing->stroke_dash_array);
     }
 
-    /** @test */
+    #[Test]
     public function it_returns_correct_visual_properties()
     {
         $drawing = InvestigationDrawing::create([
@@ -319,7 +320,7 @@ class InvestigationDrawingTest extends TestCase
         $this->assertEquals(10, $props['zIndex']);
     }
 
-    /** @test */
+    #[Test]
     public function it_returns_default_visual_properties_when_not_set()
     {
         // Use non-persisted model to test defaults since DB has NOT NULL constraints
@@ -338,7 +339,7 @@ class InvestigationDrawingTest extends TestCase
         $this->assertEquals(0, $props['zIndex']);
     }
 
-    /** @test */
+    #[Test]
     public function it_identifies_shapes_correctly()
     {
         $shapeTools = [
@@ -354,7 +355,7 @@ class InvestigationDrawingTest extends TestCase
         }
     }
 
-    /** @test */
+    #[Test]
     public function it_identifies_non_shapes_correctly()
     {
         $nonShapeTools = [
@@ -371,7 +372,7 @@ class InvestigationDrawingTest extends TestCase
         }
     }
 
-    /** @test */
+    #[Test]
     public function it_identifies_lines_correctly()
     {
         $lineTools = [
@@ -385,7 +386,7 @@ class InvestigationDrawingTest extends TestCase
         }
     }
 
-    /** @test */
+    #[Test]
     public function it_identifies_non_lines_correctly()
     {
         $nonLineTools = [
@@ -404,14 +405,14 @@ class InvestigationDrawingTest extends TestCase
         }
     }
 
-    /** @test */
+    #[Test]
     public function it_identifies_labels_correctly()
     {
         $drawing = new InvestigationDrawing(['tool' => InvestigationDrawing::TOOL_LABEL]);
         $this->assertTrue($drawing->isLabel());
     }
 
-    /** @test */
+    #[Test]
     public function it_identifies_non_labels_correctly()
     {
         $nonLabelTools = [
@@ -431,7 +432,7 @@ class InvestigationDrawingTest extends TestCase
         }
     }
 
-    /** @test */
+    #[Test]
     public function it_translates_points_correctly()
     {
         $drawing = InvestigationDrawing::create([
@@ -455,7 +456,7 @@ class InvestigationDrawingTest extends TestCase
         $this->assertEquals(50, $drawing->points[1]['y']); // 40 + 10
     }
 
-    /** @test */
+    #[Test]
     public function it_translates_with_negative_offset()
     {
         $drawing = InvestigationDrawing::create([
@@ -479,7 +480,7 @@ class InvestigationDrawingTest extends TestCase
         $this->assertEquals(300, $drawing->points[1]['y']);
     }
 
-    /** @test */
+    #[Test]
     public function it_handles_translate_with_empty_points()
     {
         $drawing = InvestigationDrawing::create([
@@ -496,7 +497,7 @@ class InvestigationDrawingTest extends TestCase
         $this->assertEmpty($drawing->points);
     }
 
-    /** @test */
+    #[Test]
     public function it_skips_invalid_points_when_translating()
     {
         $drawing = InvestigationDrawing::create([
@@ -523,7 +524,7 @@ class InvestigationDrawingTest extends TestCase
         $this->assertEquals(45, $drawing->points[1]['y']);
     }
 
-    /** @test */
+    #[Test]
     public function it_has_all_valid_tools_defined()
     {
         $expectedTools = [
@@ -543,7 +544,7 @@ class InvestigationDrawingTest extends TestCase
         $this->assertCount(10, InvestigationDrawing::VALID_TOOLS);
     }
 
-    /** @test */
+    #[Test]
     public function it_has_correct_tool_constant_values()
     {
         $this->assertEquals('pencil', InvestigationDrawing::TOOL_PENCIL);
@@ -558,7 +559,7 @@ class InvestigationDrawingTest extends TestCase
         $this->assertEquals('eraser', InvestigationDrawing::TOOL_ERASER);
     }
 
-    /** @test */
+    #[Test]
     public function it_has_correct_line_style_constant_values()
     {
         $this->assertEquals('solid', InvestigationDrawing::STYLE_SOLID);
@@ -566,7 +567,7 @@ class InvestigationDrawingTest extends TestCase
         $this->assertEquals('dotted', InvestigationDrawing::STYLE_DOTTED);
     }
 
-    /** @test */
+    #[Test]
     public function it_has_correct_arrow_type_constant_values()
     {
         $this->assertEquals('none', InvestigationDrawing::ARROW_NONE);
@@ -574,7 +575,7 @@ class InvestigationDrawingTest extends TestCase
         $this->assertEquals('two-way', InvestigationDrawing::ARROW_TWO_WAY);
     }
 
-    /** @test */
+    #[Test]
     public function it_can_soft_delete()
     {
         $drawing = InvestigationDrawing::create([
@@ -596,7 +597,7 @@ class InvestigationDrawingTest extends TestCase
         $this->assertTrue($trashedDrawing->deleted);
     }
 
-    /** @test */
+    #[Test]
     public function it_tracks_deleted_by()
     {
         $drawing = InvestigationDrawing::create([
@@ -614,7 +615,7 @@ class InvestigationDrawingTest extends TestCase
         $this->assertEquals($this->user->record_id, $trashedDrawing->deleted_by);
     }
 
-    /** @test */
+    #[Test]
     public function it_stores_z_index()
     {
         $drawing = InvestigationDrawing::create([
@@ -628,7 +629,7 @@ class InvestigationDrawingTest extends TestCase
         $this->assertEquals(50, $drawing->z_index);
     }
 
-    /** @test */
+    #[Test]
     public function it_stores_text_for_labels()
     {
         $drawing = InvestigationDrawing::create([
@@ -642,7 +643,7 @@ class InvestigationDrawingTest extends TestCase
         $this->assertEquals('This is a label annotation', $drawing->text);
     }
 
-    /** @test */
+    #[Test]
     public function it_stores_thickness()
     {
         $drawing = InvestigationDrawing::create([
@@ -656,7 +657,7 @@ class InvestigationDrawingTest extends TestCase
         $this->assertEquals(4.5, (float) $drawing->thickness);
     }
 
-    /** @test */
+    #[Test]
     public function it_handles_single_point_bounds()
     {
         $drawing = InvestigationDrawing::create([
@@ -677,7 +678,7 @@ class InvestigationDrawingTest extends TestCase
         $this->assertEquals(0, $bounds['height']);
     }
 
-    /** @test */
+    #[Test]
     public function it_handles_negative_coordinates()
     {
         $drawing = InvestigationDrawing::create([
@@ -700,7 +701,7 @@ class InvestigationDrawingTest extends TestCase
         $this->assertEquals(150, $bounds['height']);
     }
 
-    /** @test */
+    #[Test]
     public function it_handles_float_coordinates_in_bounds()
     {
         $drawing = InvestigationDrawing::create([

@@ -9,6 +9,7 @@ use NewSolari\Investigations\Models\InvestigationConnection;
 use NewSolari\Investigations\Models\InvestigationNode;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
+use PHPUnit\Framework\Attributes\Test;
 
 class InvestigationNodeTest extends TestCase
 {
@@ -45,7 +46,7 @@ class InvestigationNodeTest extends TestCase
         ]);
     }
 
-    /** @test */
+    #[Test]
     public function it_can_create_a_node()
     {
         $entityId = (string) \Str::uuid();
@@ -66,7 +67,7 @@ class InvestigationNodeTest extends TestCase
         $this->assertEquals(200.75, (float) $node->y);
     }
 
-    /** @test */
+    #[Test]
     public function it_auto_generates_uuid()
     {
         $node = InvestigationNode::create([
@@ -82,7 +83,7 @@ class InvestigationNodeTest extends TestCase
         $this->assertTrue(\Str::isUuid($node->record_id));
     }
 
-    /** @test */
+    #[Test]
     public function it_sets_default_dimensions_for_person()
     {
         $node = InvestigationNode::create([
@@ -98,7 +99,7 @@ class InvestigationNodeTest extends TestCase
         $this->assertEquals(80, (int) $node->height);
     }
 
-    /** @test */
+    #[Test]
     public function it_sets_default_dimensions_for_event()
     {
         $node = InvestigationNode::create([
@@ -114,7 +115,7 @@ class InvestigationNodeTest extends TestCase
         $this->assertEquals(100, (int) $node->height);
     }
 
-    /** @test */
+    #[Test]
     public function it_sets_default_dimensions_for_note()
     {
         $node = InvestigationNode::create([
@@ -130,7 +131,7 @@ class InvestigationNodeTest extends TestCase
         $this->assertEquals(120, (int) $node->height);
     }
 
-    /** @test */
+    #[Test]
     public function it_uses_default_dimensions_for_unknown_entity_type()
     {
         $node = InvestigationNode::create([
@@ -146,7 +147,7 @@ class InvestigationNodeTest extends TestCase
         $this->assertEquals(80, (int) $node->height);
     }
 
-    /** @test */
+    #[Test]
     public function it_respects_custom_dimensions()
     {
         $node = InvestigationNode::create([
@@ -164,7 +165,7 @@ class InvestigationNodeTest extends TestCase
         $this->assertEquals(150, (int) $node->height);
     }
 
-    /** @test */
+    #[Test]
     public function it_calculates_center_position()
     {
         $node = InvestigationNode::create([
@@ -182,7 +183,7 @@ class InvestigationNodeTest extends TestCase
         $this->assertEquals(250, $node->center_y); // 200 + (100/2)
     }
 
-    /** @test */
+    #[Test]
     public function it_returns_bounds()
     {
         $node = InvestigationNode::create([
@@ -207,7 +208,7 @@ class InvestigationNodeTest extends TestCase
         $this->assertEquals(100, $bounds['height']);
     }
 
-    /** @test */
+    #[Test]
     public function it_can_update_position()
     {
         $node = InvestigationNode::create([
@@ -228,7 +229,7 @@ class InvestigationNodeTest extends TestCase
         $this->assertEquals(10, $node->z_index);
     }
 
-    /** @test */
+    #[Test]
     public function it_can_update_position_without_z_index()
     {
         $node = InvestigationNode::create([
@@ -250,7 +251,7 @@ class InvestigationNodeTest extends TestCase
         $this->assertEquals(5, $node->z_index); // Unchanged
     }
 
-    /** @test */
+    #[Test]
     public function it_can_update_size()
     {
         $node = InvestigationNode::create([
@@ -270,7 +271,7 @@ class InvestigationNodeTest extends TestCase
         $this->assertEquals(150.25, (float) $node->height);
     }
 
-    /** @test */
+    #[Test]
     public function it_has_investigation_relationship()
     {
         $node = InvestigationNode::create([
@@ -286,7 +287,7 @@ class InvestigationNodeTest extends TestCase
         $this->assertEquals($this->investigation->record_id, $node->investigation->record_id);
     }
 
-    /** @test */
+    #[Test]
     public function it_returns_correct_entity_type_visuals_for_person()
     {
         $node = InvestigationNode::create([
@@ -305,7 +306,7 @@ class InvestigationNodeTest extends TestCase
         $this->assertEquals('#1e40af', $style['textColor']);
     }
 
-    /** @test */
+    #[Test]
     public function it_returns_correct_entity_type_visuals_for_event()
     {
         $node = InvestigationNode::create([
@@ -324,7 +325,7 @@ class InvestigationNodeTest extends TestCase
         $this->assertEquals('#991b1b', $style['textColor']);
     }
 
-    /** @test */
+    #[Test]
     public function it_merges_custom_style_with_defaults()
     {
         $node = InvestigationNode::create([
@@ -347,7 +348,7 @@ class InvestigationNodeTest extends TestCase
         $this->assertEquals('#3b82f6', $style['borderColor']);
     }
 
-    /** @test */
+    #[Test]
     public function it_tracks_outgoing_connections()
     {
         $node1 = InvestigationNode::create([
@@ -380,7 +381,7 @@ class InvestigationNodeTest extends TestCase
         $this->assertCount(0, $node1->incomingConnections);
     }
 
-    /** @test */
+    #[Test]
     public function it_tracks_incoming_connections()
     {
         $node1 = InvestigationNode::create([
@@ -413,7 +414,7 @@ class InvestigationNodeTest extends TestCase
         $this->assertCount(1, $node2->incomingConnections);
     }
 
-    /** @test */
+    #[Test]
     public function it_uses_label_override_when_set()
     {
         $node = InvestigationNode::create([
@@ -429,7 +430,7 @@ class InvestigationNodeTest extends TestCase
         $this->assertEquals('Custom Label', $node->display_label);
     }
 
-    /** @test */
+    #[Test]
     public function it_can_be_pinned()
     {
         $node = InvestigationNode::create([
@@ -445,7 +446,7 @@ class InvestigationNodeTest extends TestCase
         $this->assertTrue($node->is_pinned);
     }
 
-    /** @test */
+    #[Test]
     public function it_can_be_collapsed()
     {
         $node = InvestigationNode::create([
@@ -461,7 +462,7 @@ class InvestigationNodeTest extends TestCase
         $this->assertTrue($node->is_collapsed);
     }
 
-    /** @test */
+    #[Test]
     public function it_stores_notes()
     {
         $node = InvestigationNode::create([
@@ -477,7 +478,7 @@ class InvestigationNodeTest extends TestCase
         $this->assertEquals('Important notes about this node', $node->notes);
     }
 
-    /** @test */
+    #[Test]
     public function it_has_all_expected_entity_type_defaults()
     {
         $expectedTypes = [
@@ -490,7 +491,7 @@ class InvestigationNodeTest extends TestCase
         }
     }
 
-    /** @test */
+    #[Test]
     public function it_stores_and_retrieves_tags_as_array()
     {
         $tags = ['suspect', 'interviewed', 'key-witness'];
@@ -510,7 +511,7 @@ class InvestigationNodeTest extends TestCase
         $this->assertEquals($tags, $node->tags);
     }
 
-    /** @test */
+    #[Test]
     public function it_handles_empty_tags_array()
     {
         $node = InvestigationNode::create([
@@ -527,7 +528,7 @@ class InvestigationNodeTest extends TestCase
         $this->assertEmpty($node->tags);
     }
 
-    /** @test */
+    #[Test]
     public function it_handles_null_tags()
     {
         $node = InvestigationNode::create([
@@ -543,7 +544,7 @@ class InvestigationNodeTest extends TestCase
         $this->assertNull($node->tags);
     }
 
-    /** @test */
+    #[Test]
     public function it_can_update_tags()
     {
         $node = InvestigationNode::create([
@@ -565,7 +566,7 @@ class InvestigationNodeTest extends TestCase
         $this->assertContains('new-tag', $node->tags);
     }
 
-    /** @test */
+    #[Test]
     public function it_can_soft_delete()
     {
         $node = InvestigationNode::create([
@@ -589,7 +590,7 @@ class InvestigationNodeTest extends TestCase
         $this->assertTrue($trashedNode->deleted);
     }
 
-    /** @test */
+    #[Test]
     public function it_tracks_deleted_by()
     {
         $node = InvestigationNode::create([

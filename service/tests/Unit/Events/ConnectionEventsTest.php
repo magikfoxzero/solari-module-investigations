@@ -13,6 +13,7 @@ use NewSolari\Investigations\Models\InvestigationNode;
 use Illuminate\Broadcasting\PresenceChannel;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
+use PHPUnit\Framework\Attributes\Test;
 
 class ConnectionEventsTest extends TestCase
 {
@@ -88,7 +89,7 @@ class ConnectionEventsTest extends TestCase
         ]);
     }
 
-    /** @test */
+    #[Test]
     public function connection_added_event_broadcasts_on_correct_channel()
     {
         $event = new ConnectionAdded($this->connection, $this->user);
@@ -99,14 +100,14 @@ class ConnectionEventsTest extends TestCase
         $this->assertEquals('presence-investigation.canvas.'.$this->investigation->record_id, $channels[0]->name);
     }
 
-    /** @test */
+    #[Test]
     public function connection_added_event_has_correct_broadcast_name()
     {
         $event = new ConnectionAdded($this->connection, $this->user);
         $this->assertEquals('connection.added', $event->broadcastAs());
     }
 
-    /** @test */
+    #[Test]
     public function connection_added_event_broadcasts_with_correct_data()
     {
         $event = new ConnectionAdded($this->connection, $this->user);
@@ -156,7 +157,7 @@ class ConnectionEventsTest extends TestCase
         }
     }
 
-    /** @test */
+    #[Test]
     public function connection_updated_event_broadcasts_on_correct_channel()
     {
         $event = new ConnectionUpdated($this->connection, $this->user);
@@ -166,14 +167,14 @@ class ConnectionEventsTest extends TestCase
         $this->assertInstanceOf(PresenceChannel::class, $channels[0]);
     }
 
-    /** @test */
+    #[Test]
     public function connection_updated_event_has_correct_broadcast_name()
     {
         $event = new ConnectionUpdated($this->connection, $this->user);
         $this->assertEquals('connection.updated', $event->broadcastAs());
     }
 
-    /** @test */
+    #[Test]
     public function connection_updated_event_broadcasts_with_updated_data()
     {
         $this->connection->style = InvestigationConnection::STYLE_DASHED;
@@ -189,7 +190,7 @@ class ConnectionEventsTest extends TestCase
         $this->assertArrayNotHasKey('relationship_label', $data['connection']);
     }
 
-    /** @test */
+    #[Test]
     public function connection_removed_event_broadcasts_on_correct_channel()
     {
         $event = new ConnectionRemoved($this->connection->record_id, $this->investigation->record_id, $this->user);
@@ -200,14 +201,14 @@ class ConnectionEventsTest extends TestCase
         $this->assertEquals('presence-investigation.canvas.'.$this->investigation->record_id, $channels[0]->name);
     }
 
-    /** @test */
+    #[Test]
     public function connection_removed_event_has_correct_broadcast_name()
     {
         $event = new ConnectionRemoved($this->connection->record_id, $this->investigation->record_id, $this->user);
         $this->assertEquals('connection.removed', $event->broadcastAs());
     }
 
-    /** @test */
+    #[Test]
     public function connection_removed_event_broadcasts_with_correct_data()
     {
         $connectionId = $this->connection->record_id;
@@ -224,7 +225,7 @@ class ConnectionEventsTest extends TestCase
         $this->assertEquals($this->user->record_id, $data['user']['record_id']);
     }
 
-    /** @test */
+    #[Test]
     public function connection_added_event_includes_its_geometry_but_no_relationship_details()
     {
         $connection = InvestigationConnection::create([

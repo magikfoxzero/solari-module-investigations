@@ -4,6 +4,7 @@ namespace Tests\Unit\Services;
 
 use NewSolari\Investigations\Models\Investigation;
 use NewSolari\Investigations\Services\LayoutService;
+use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
 
 class LayoutServiceTest extends TestCase
@@ -16,7 +17,7 @@ class LayoutServiceTest extends TestCase
         $this->service = new LayoutService();
     }
 
-    /** @test */
+    #[Test]
     public function it_returns_empty_array_for_empty_nodes()
     {
         $positions = $this->service->calculateLayout('grid', [], []);
@@ -24,7 +25,7 @@ class LayoutServiceTest extends TestCase
         $this->assertEmpty($positions);
     }
 
-    /** @test */
+    #[Test]
     public function it_calculates_grid_layout_positions()
     {
         $nodes = [
@@ -49,7 +50,7 @@ class LayoutServiceTest extends TestCase
         $this->assertEquals(['x' => 300, 'y' => 200], $positions['node4']);
     }
 
-    /** @test */
+    #[Test]
     public function it_calculates_grid_layout_with_custom_options()
     {
         $nodes = [
@@ -66,7 +67,7 @@ class LayoutServiceTest extends TestCase
         $this->assertEquals(['x' => 200, 'y' => 20], $positions['node2']);
     }
 
-    /** @test */
+    #[Test]
     public function it_calculates_timeline_layout_positions()
     {
         $nodes = [
@@ -88,7 +89,7 @@ class LayoutServiceTest extends TestCase
         $this->assertLessThan($positions['node3']['x'], $positions['node2']['x']);
     }
 
-    /** @test */
+    #[Test]
     public function it_calculates_radial_layout_for_single_node()
     {
         $nodes = [
@@ -104,7 +105,7 @@ class LayoutServiceTest extends TestCase
         $this->assertEquals(550, $positions['node1']['y']);
     }
 
-    /** @test */
+    #[Test]
     public function it_calculates_radial_layout_for_multiple_nodes()
     {
         $nodes = [
@@ -130,7 +131,7 @@ class LayoutServiceTest extends TestCase
         }
     }
 
-    /** @test */
+    #[Test]
     public function it_calculates_hierarchical_layout_with_connections()
     {
         $nodes = [
@@ -156,7 +157,7 @@ class LayoutServiceTest extends TestCase
         $this->assertEquals($positions['child1']['y'], $positions['child2']['y']);
     }
 
-    /** @test */
+    #[Test]
     public function it_calculates_hierarchical_layout_without_connections()
     {
         $nodes = [
@@ -171,7 +172,7 @@ class LayoutServiceTest extends TestCase
         $this->assertEquals($positions['node1']['y'], $positions['node2']['y']);
     }
 
-    /** @test */
+    #[Test]
     public function it_calculates_force_directed_layout()
     {
         $nodes = [
@@ -202,7 +203,7 @@ class LayoutServiceTest extends TestCase
         }
     }
 
-    /** @test */
+    #[Test]
     public function it_preserves_positions_for_freeform_layout()
     {
         $nodes = [
@@ -219,7 +220,7 @@ class LayoutServiceTest extends TestCase
         $this->assertEquals(400.0, $positions['node2']['y']);
     }
 
-    /** @test */
+    #[Test]
     public function it_handles_missing_position_values()
     {
         $nodes = [
@@ -235,7 +236,7 @@ class LayoutServiceTest extends TestCase
         $this->assertEquals(0.0, $positions['node2']['y']);
     }
 
-    /** @test */
+    #[Test]
     public function it_calculates_canvas_bounds()
     {
         $nodes = [
@@ -253,7 +254,7 @@ class LayoutServiceTest extends TestCase
         $this->assertEquals(230, $bounds['height']); // 280 - 50
     }
 
-    /** @test */
+    #[Test]
     public function it_calculates_canvas_bounds_with_drawings()
     {
         $nodes = [
@@ -272,7 +273,7 @@ class LayoutServiceTest extends TestCase
         $this->assertEquals(300, $bounds['bottom']);
     }
 
-    /** @test */
+    #[Test]
     public function it_returns_default_bounds_for_empty_canvas()
     {
         $bounds = $this->service->calculateCanvasBounds([], []);
@@ -285,7 +286,7 @@ class LayoutServiceTest extends TestCase
         $this->assertEquals(800, $bounds['height']);
     }
 
-    /** @test */
+    #[Test]
     public function it_uses_default_dimensions_for_nodes_without_size()
     {
         $nodes = [
@@ -300,7 +301,7 @@ class LayoutServiceTest extends TestCase
         $this->assertEquals(100, $bounds['bottom']); // default height
     }
 
-    /** @test */
+    #[Test]
     public function it_returns_valid_layout_types()
     {
         $types = $this->service->getValidLayoutTypes();
@@ -314,7 +315,7 @@ class LayoutServiceTest extends TestCase
         $this->assertContains(Investigation::LAYOUT_FORCE, $types);
     }
 
-    /** @test */
+    #[Test]
     public function it_validates_layout_types()
     {
         $this->assertTrue($this->service->isValidLayoutType('grid'));
@@ -324,7 +325,7 @@ class LayoutServiceTest extends TestCase
         $this->assertFalse($this->service->isValidLayoutType(''));
     }
 
-    /** @test */
+    #[Test]
     public function it_uses_calculate_layout_dispatcher()
     {
         $nodes = [
@@ -348,7 +349,7 @@ class LayoutServiceTest extends TestCase
         $this->assertEquals(200.0, $positions['node1']['y']);
     }
 
-    /** @test */
+    #[Test]
     public function it_handles_unknown_layout_type_as_freeform()
     {
         $nodes = [

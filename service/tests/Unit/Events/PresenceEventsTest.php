@@ -12,6 +12,7 @@ use NewSolari\Investigations\Models\Investigation;
 use Illuminate\Broadcasting\PresenceChannel;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
+use PHPUnit\Framework\Attributes\Test;
 
 class PresenceEventsTest extends TestCase
 {
@@ -50,7 +51,7 @@ class PresenceEventsTest extends TestCase
         ]);
     }
 
-    /** @test */
+    #[Test]
     public function user_joined_canvas_event_broadcasts_on_correct_channel()
     {
         $event = new UserJoinedCanvas($this->investigation, $this->user);
@@ -61,14 +62,14 @@ class PresenceEventsTest extends TestCase
         $this->assertEquals('presence-investigation.canvas.'.$this->investigation->record_id, $channels[0]->name);
     }
 
-    /** @test */
+    #[Test]
     public function user_joined_canvas_event_has_correct_broadcast_name()
     {
         $event = new UserJoinedCanvas($this->investigation, $this->user);
         $this->assertEquals('user.joined', $event->broadcastAs());
     }
 
-    /** @test */
+    #[Test]
     public function user_joined_canvas_event_broadcasts_with_correct_data()
     {
         $event = new UserJoinedCanvas($this->investigation, $this->user);
@@ -83,7 +84,7 @@ class PresenceEventsTest extends TestCase
         $this->assertEquals($this->investigation->record_id, $data['investigation_id']);
     }
 
-    /** @test */
+    #[Test]
     public function user_left_canvas_event_broadcasts_on_correct_channel()
     {
         $event = new UserLeftCanvas($this->investigation, $this->user);
@@ -94,14 +95,14 @@ class PresenceEventsTest extends TestCase
         $this->assertEquals('presence-investigation.canvas.'.$this->investigation->record_id, $channels[0]->name);
     }
 
-    /** @test */
+    #[Test]
     public function user_left_canvas_event_has_correct_broadcast_name()
     {
         $event = new UserLeftCanvas($this->investigation, $this->user);
         $this->assertEquals('user.left', $event->broadcastAs());
     }
 
-    /** @test */
+    #[Test]
     public function user_left_canvas_event_broadcasts_with_correct_data()
     {
         $event = new UserLeftCanvas($this->investigation, $this->user);
@@ -116,7 +117,7 @@ class PresenceEventsTest extends TestCase
         $this->assertEquals($this->investigation->record_id, $data['investigation_id']);
     }
 
-    /** @test */
+    #[Test]
     public function canvas_state_updated_event_broadcasts_on_correct_channel()
     {
         $canvasState = ['zoom' => 1.5, 'panX' => 100, 'panY' => 200];
@@ -128,7 +129,7 @@ class PresenceEventsTest extends TestCase
         $this->assertEquals('presence-investigation.canvas.'.$this->investigation->record_id, $channels[0]->name);
     }
 
-    /** @test */
+    #[Test]
     public function canvas_state_updated_event_has_correct_broadcast_name()
     {
         $canvasState = ['zoom' => 1.0];
@@ -136,7 +137,7 @@ class PresenceEventsTest extends TestCase
         $this->assertEquals('canvas.state.updated', $event->broadcastAs());
     }
 
-    /** @test */
+    #[Test]
     public function canvas_state_updated_event_broadcasts_with_correct_data()
     {
         $canvasState = [
@@ -162,7 +163,7 @@ class PresenceEventsTest extends TestCase
         $this->assertEquals($this->user->record_id, $data['user']['record_id']);
     }
 
-    /** @test */
+    #[Test]
     public function user_cursor_moved_event_broadcasts_on_correct_channel()
     {
         $event = new UserCursorMoved($this->investigation->record_id, $this->user, 100.5, 200.5);
@@ -173,14 +174,14 @@ class PresenceEventsTest extends TestCase
         $this->assertEquals('presence-investigation.canvas.'.$this->investigation->record_id, $channels[0]->name);
     }
 
-    /** @test */
+    #[Test]
     public function user_cursor_moved_event_has_correct_broadcast_name()
     {
         $event = new UserCursorMoved($this->investigation->record_id, $this->user, 0, 0);
         $this->assertEquals('user.cursor.moved', $event->broadcastAs());
     }
 
-    /** @test */
+    #[Test]
     public function user_cursor_moved_event_broadcasts_with_correct_data()
     {
         $event = new UserCursorMoved($this->investigation->record_id, $this->user, 350.75, 450.25);
@@ -196,7 +197,7 @@ class PresenceEventsTest extends TestCase
         $this->assertEquals(450.25, $data['y']);
     }
 
-    /** @test */
+    #[Test]
     public function user_cursor_moved_event_handles_negative_coordinates()
     {
         $event = new UserCursorMoved($this->investigation->record_id, $this->user, -50.5, -100.25);
@@ -206,7 +207,7 @@ class PresenceEventsTest extends TestCase
         $this->assertEquals(-100.25, $data['y']);
     }
 
-    /** @test */
+    #[Test]
     public function canvas_state_updated_event_handles_empty_state()
     {
         $event = new CanvasStateUpdated($this->investigation, $this->user, []);

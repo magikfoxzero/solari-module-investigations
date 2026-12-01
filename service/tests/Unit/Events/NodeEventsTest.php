@@ -13,6 +13,7 @@ use NewSolari\Investigations\Models\InvestigationNode;
 use Illuminate\Broadcasting\PresenceChannel;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
+use PHPUnit\Framework\Attributes\Test;
 
 class NodeEventsTest extends TestCase
 {
@@ -65,7 +66,7 @@ class NodeEventsTest extends TestCase
         ]);
     }
 
-    /** @test */
+    #[Test]
     public function node_added_event_broadcasts_on_correct_channel()
     {
         $event = new NodeAdded($this->node, $this->user);
@@ -76,14 +77,14 @@ class NodeEventsTest extends TestCase
         $this->assertEquals('presence-investigation.canvas.'.$this->investigation->record_id, $channels[0]->name);
     }
 
-    /** @test */
+    #[Test]
     public function node_added_event_has_correct_broadcast_name()
     {
         $event = new NodeAdded($this->node, $this->user);
         $this->assertEquals('node.added', $event->broadcastAs());
     }
 
-    /** @test */
+    #[Test]
     public function node_added_event_broadcasts_with_correct_data()
     {
         $event = new NodeAdded($this->node, $this->user);
@@ -103,7 +104,7 @@ class NodeEventsTest extends TestCase
         $this->assertEquals($this->user->username, $data['user']['username']);
     }
 
-    /** @test */
+    #[Test]
     public function node_moved_event_broadcasts_on_correct_channel()
     {
         $event = new NodeMoved($this->node, $this->user);
@@ -114,14 +115,14 @@ class NodeEventsTest extends TestCase
         $this->assertEquals('presence-investigation.canvas.'.$this->investigation->record_id, $channels[0]->name);
     }
 
-    /** @test */
+    #[Test]
     public function node_moved_event_has_correct_broadcast_name()
     {
         $event = new NodeMoved($this->node, $this->user);
         $this->assertEquals('node.moved', $event->broadcastAs());
     }
 
-    /** @test */
+    #[Test]
     public function node_moved_event_broadcasts_with_correct_data()
     {
         $this->node->x = 300;
@@ -144,7 +145,7 @@ class NodeEventsTest extends TestCase
         $this->assertEquals(400.0, $data['y']);
     }
 
-    /** @test */
+    #[Test]
     public function node_updated_event_broadcasts_on_correct_channel()
     {
         $event = new NodeUpdated($this->node, $this->user);
@@ -154,7 +155,7 @@ class NodeEventsTest extends TestCase
         $this->assertInstanceOf(PresenceChannel::class, $channels[0]);
     }
 
-    /** @test */
+    #[Test]
     public function node_updated_event_has_correct_broadcast_name()
     {
         $event = new NodeUpdated($this->node, $this->user);
@@ -162,12 +163,11 @@ class NodeEventsTest extends TestCase
     }
 
     /**
-     * @test
-     *
      * REST masks notes/tags/label for nodes whose linked entity the viewer can't access
      * (MetaAppBase::getVisibleNodesForUser); the broadcast goes to every canvas subscriber
      * unmasked, so it carries ids and geometry only and clients refetch the node over REST.
      */
+    #[Test]
     public function node_updated_event_broadcasts_ids_and_geometry_only()
     {
         $this->node->label_override = 'New Label';
@@ -189,7 +189,7 @@ class NodeEventsTest extends TestCase
         $this->assertStringNotContainsString('New Label', json_encode($data));
     }
 
-    /** @test */
+    #[Test]
     public function node_removed_event_broadcasts_on_correct_channel()
     {
         $event = new NodeRemoved($this->node->record_id, $this->investigation->record_id, $this->user);
@@ -200,14 +200,14 @@ class NodeEventsTest extends TestCase
         $this->assertEquals('presence-investigation.canvas.'.$this->investigation->record_id, $channels[0]->name);
     }
 
-    /** @test */
+    #[Test]
     public function node_removed_event_has_correct_broadcast_name()
     {
         $event = new NodeRemoved($this->node->record_id, $this->investigation->record_id, $this->user);
         $this->assertEquals('node.removed', $event->broadcastAs());
     }
 
-    /** @test */
+    #[Test]
     public function node_removed_event_broadcasts_with_correct_data()
     {
         $nodeId = $this->node->record_id;
@@ -224,7 +224,7 @@ class NodeEventsTest extends TestCase
         $this->assertEquals($this->user->record_id, $data['user']['record_id']);
     }
 
-    /** @test */
+    #[Test]
     public function node_added_event_carries_geometry_but_no_entity_details()
     {
         $node = InvestigationNode::create([

@@ -14,6 +14,7 @@ use NewSolari\AIService\Support\AIResults;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Mockery;
 use Tests\TestCase;
+use PHPUnit\Framework\Attributes\Test;
 
 class SuggestionAnalysisServiceTest extends TestCase
 {
@@ -80,7 +81,7 @@ class SuggestionAnalysisServiceTest extends TestCase
         parent::tearDown();
     }
 
-    /** @test */
+    #[Test]
     public function it_returns_empty_suggestions_for_investigation_without_nodes()
     {
         $result = $this->service->analyze($this->investigation, $this->user);
@@ -96,7 +97,7 @@ class SuggestionAnalysisServiceTest extends TestCase
         $this->assertEquals(0, $result['summary']['total']);
     }
 
-    /** @test */
+    #[Test]
     public function it_finds_exact_duplicates_via_protected_method()
     {
         // Test the exact duplicate detection logic directly since the database
@@ -128,7 +129,7 @@ class SuggestionAnalysisServiceTest extends TestCase
         $this->assertArrayHasKey('duplicateNode', $result[0]);
     }
 
-    /** @test */
+    #[Test]
     public function it_handles_multiple_duplicates_of_same_entity_via_protected_method()
     {
         // Test with three nodes pointing to the same entity
@@ -144,7 +145,7 @@ class SuggestionAnalysisServiceTest extends TestCase
         $this->assertCount(2, $result);
     }
 
-    /** @test */
+    #[Test]
     public function it_does_not_find_duplicates_for_different_entities()
     {
         InvestigationNode::create([
@@ -172,7 +173,7 @@ class SuggestionAnalysisServiceTest extends TestCase
         $this->assertEquals(0, $result['summary']['exactDuplicates']);
     }
 
-    /** @test */
+    #[Test]
     public function it_merges_nodes_and_transfers_connections()
     {
         // Create nodes - use different entity_ids since DB enforces uniqueness
@@ -238,7 +239,7 @@ class SuggestionAnalysisServiceTest extends TestCase
         $this->assertEquals($otherNode->record_id, $connection->to_node_id);
     }
 
-    /** @test */
+    #[Test]
     public function it_avoids_creating_self_connections_when_merging()
     {
         // Create nodes - use different entity_ids since DB enforces uniqueness
@@ -283,7 +284,7 @@ class SuggestionAnalysisServiceTest extends TestCase
         $this->assertNull(InvestigationConnection::find('self-connection'));
     }
 
-    /** @test */
+    #[Test]
     public function it_avoids_duplicate_connections_when_merging()
     {
         // Create nodes - use different entity_ids since DB enforces uniqueness
@@ -351,7 +352,7 @@ class SuggestionAnalysisServiceTest extends TestCase
         $this->assertEquals(1, $remainingConnections);
     }
 
-    /** @test */
+    #[Test]
     public function it_throws_exception_when_delete_node_not_found()
     {
         $keepNode = InvestigationNode::create([
@@ -374,7 +375,7 @@ class SuggestionAnalysisServiceTest extends TestCase
         );
     }
 
-    /** @test */
+    #[Test]
     public function it_generates_unique_suggestion_ids()
     {
         // Setup mock to return a semantic duplicate to test suggestion IDs
@@ -424,7 +425,7 @@ class SuggestionAnalysisServiceTest extends TestCase
         }
     }
 
-    /** @test */
+    #[Test]
     public function it_formats_node_for_response_correctly()
     {
         // Test the formatNodeForResponse method directly
@@ -449,7 +450,7 @@ class SuggestionAnalysisServiceTest extends TestCase
         $this->assertEquals('Custom Label', $result['display_label']);
     }
 
-    /** @test */
+    #[Test]
     public function it_uses_ai_for_semantic_duplicate_detection()
     {
         // Setup mock to return a semantic duplicate
@@ -501,7 +502,7 @@ class SuggestionAnalysisServiceTest extends TestCase
         $this->assertStringContainsString('variations', $suggestion['reason']);
     }
 
-    /** @test */
+    #[Test]
     public function it_uses_ai_for_connection_suggestions()
     {
         // Setup mock to return a suggested connection
@@ -600,7 +601,7 @@ class SuggestionAnalysisServiceTest extends TestCase
         $this->assertSame('AI detected these entities may refer to the same thing', $duplicate['reason']);
     }
 
-    /** @test */
+    #[Test]
     public function it_sorts_suggestions_by_confidence_descending()
     {
         // Setup mock to return both high and low confidence suggestions

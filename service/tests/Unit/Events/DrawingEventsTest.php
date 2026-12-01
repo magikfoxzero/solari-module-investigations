@@ -12,6 +12,7 @@ use NewSolari\Investigations\Models\InvestigationDrawing;
 use Illuminate\Broadcasting\PresenceChannel;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
+use PHPUnit\Framework\Attributes\Test;
 
 class DrawingEventsTest extends TestCase
 {
@@ -64,7 +65,7 @@ class DrawingEventsTest extends TestCase
         ]);
     }
 
-    /** @test */
+    #[Test]
     public function drawing_added_event_broadcasts_on_correct_channel()
     {
         $event = new DrawingAdded($this->drawing, $this->user);
@@ -75,14 +76,14 @@ class DrawingEventsTest extends TestCase
         $this->assertEquals('presence-investigation.canvas.'.$this->investigation->record_id, $channels[0]->name);
     }
 
-    /** @test */
+    #[Test]
     public function drawing_added_event_has_correct_broadcast_name()
     {
         $event = new DrawingAdded($this->drawing, $this->user);
         $this->assertEquals('drawing.added', $event->broadcastAs());
     }
 
-    /** @test */
+    #[Test]
     public function drawing_added_event_broadcasts_with_correct_data()
     {
         $event = new DrawingAdded($this->drawing, $this->user);
@@ -106,7 +107,7 @@ class DrawingEventsTest extends TestCase
         $this->assertEquals($this->user->record_id, $data['user']['record_id']);
     }
 
-    /** @test */
+    #[Test]
     public function drawing_updated_event_broadcasts_on_correct_channel()
     {
         $event = new DrawingUpdated($this->drawing, $this->user);
@@ -116,14 +117,14 @@ class DrawingEventsTest extends TestCase
         $this->assertInstanceOf(PresenceChannel::class, $channels[0]);
     }
 
-    /** @test */
+    #[Test]
     public function drawing_updated_event_has_correct_broadcast_name()
     {
         $event = new DrawingUpdated($this->drawing, $this->user);
         $this->assertEquals('drawing.updated', $event->broadcastAs());
     }
 
-    /** @test */
+    #[Test]
     public function drawing_updated_event_broadcasts_with_updated_data()
     {
         $this->drawing->color = '#ef4444';
@@ -139,7 +140,7 @@ class DrawingEventsTest extends TestCase
         $this->assertEquals('Updated text', $data['drawing']['text']);
     }
 
-    /** @test */
+    #[Test]
     public function drawing_removed_event_broadcasts_on_correct_channel()
     {
         $event = new DrawingRemoved($this->drawing->record_id, $this->investigation->record_id, $this->user);
@@ -150,14 +151,14 @@ class DrawingEventsTest extends TestCase
         $this->assertEquals('presence-investigation.canvas.'.$this->investigation->record_id, $channels[0]->name);
     }
 
-    /** @test */
+    #[Test]
     public function drawing_removed_event_has_correct_broadcast_name()
     {
         $event = new DrawingRemoved($this->drawing->record_id, $this->investigation->record_id, $this->user);
         $this->assertEquals('drawing.removed', $event->broadcastAs());
     }
 
-    /** @test */
+    #[Test]
     public function drawing_removed_event_broadcasts_with_correct_data()
     {
         $drawingId = $this->drawing->record_id;
@@ -174,7 +175,7 @@ class DrawingEventsTest extends TestCase
         $this->assertEquals($this->user->record_id, $data['user']['record_id']);
     }
 
-    /** @test */
+    #[Test]
     public function drawing_added_event_includes_all_drawing_properties()
     {
         $drawing = InvestigationDrawing::create([

@@ -9,6 +9,7 @@ use NewSolari\Investigations\Models\InvestigationConnection;
 use NewSolari\Investigations\Models\InvestigationNode;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
+use PHPUnit\Framework\Attributes\Test;
 
 class InvestigationConnectionTest extends TestCase
 {
@@ -65,7 +66,7 @@ class InvestigationConnectionTest extends TestCase
         ]);
     }
 
-    /** @test */
+    #[Test]
     public function it_can_create_a_connection()
     {
         $connection = InvestigationConnection::create([
@@ -80,7 +81,7 @@ class InvestigationConnectionTest extends TestCase
         $this->assertEquals('located_at', $connection->relationship_type);
     }
 
-    /** @test */
+    #[Test]
     public function it_auto_generates_uuid()
     {
         $connection = InvestigationConnection::create([
@@ -94,7 +95,7 @@ class InvestigationConnectionTest extends TestCase
         $this->assertTrue(\Str::isUuid($connection->record_id));
     }
 
-    /** @test */
+    #[Test]
     public function it_has_correct_line_style_constants()
     {
         $this->assertEquals('solid', InvestigationConnection::STYLE_SOLID);
@@ -102,7 +103,7 @@ class InvestigationConnectionTest extends TestCase
         $this->assertEquals('dotted', InvestigationConnection::STYLE_DOTTED);
     }
 
-    /** @test */
+    #[Test]
     public function it_has_correct_path_type_constants()
     {
         $this->assertEquals('curved', InvestigationConnection::PATH_CURVED);
@@ -110,7 +111,7 @@ class InvestigationConnectionTest extends TestCase
         $this->assertEquals('orthogonal', InvestigationConnection::PATH_ORTHOGONAL);
     }
 
-    /** @test */
+    #[Test]
     public function it_has_correct_arrow_type_constants()
     {
         $this->assertEquals('none', InvestigationConnection::ARROW_NONE);
@@ -119,7 +120,7 @@ class InvestigationConnectionTest extends TestCase
         $this->assertEquals('both', InvestigationConnection::ARROW_BOTH);
     }
 
-    /** @test */
+    #[Test]
     public function it_has_predefined_relationship_types()
     {
         $types = InvestigationConnection::RELATIONSHIP_TYPES;
@@ -143,7 +144,7 @@ class InvestigationConnectionTest extends TestCase
         $this->assertArrayHasKey('custom', $types);
     }
 
-    /** @test */
+    #[Test]
     public function it_returns_correct_stroke_dash_array_for_solid()
     {
         $connection = InvestigationConnection::create([
@@ -157,7 +158,7 @@ class InvestigationConnectionTest extends TestCase
         $this->assertEquals('none', $connection->stroke_dash_array);
     }
 
-    /** @test */
+    #[Test]
     public function it_returns_correct_stroke_dash_array_for_dashed()
     {
         $connection = InvestigationConnection::create([
@@ -171,7 +172,7 @@ class InvestigationConnectionTest extends TestCase
         $this->assertEquals('8,4', $connection->stroke_dash_array);
     }
 
-    /** @test */
+    #[Test]
     public function it_returns_correct_stroke_dash_array_for_dotted()
     {
         $connection = InvestigationConnection::create([
@@ -185,7 +186,7 @@ class InvestigationConnectionTest extends TestCase
         $this->assertEquals('2,4', $connection->stroke_dash_array);
     }
 
-    /** @test */
+    #[Test]
     public function it_detects_source_arrow_correctly()
     {
         $connectionBackward = InvestigationConnection::create([
@@ -211,7 +212,7 @@ class InvestigationConnectionTest extends TestCase
         $this->assertTrue($connectionBoth->hasTargetArrow());
     }
 
-    /** @test */
+    #[Test]
     public function it_detects_target_arrow_correctly()
     {
         $connectionForward = InvestigationConnection::create([
@@ -237,7 +238,7 @@ class InvestigationConnectionTest extends TestCase
         $this->assertFalse($connectionNone->hasTargetArrow());
     }
 
-    /** @test */
+    #[Test]
     public function it_returns_visual_properties()
     {
         $connection = InvestigationConnection::create([
@@ -265,7 +266,7 @@ class InvestigationConnectionTest extends TestCase
         $this->assertTrue($visuals['hasTargetArrow']);
     }
 
-    /** @test */
+    #[Test]
     public function it_returns_default_visual_properties()
     {
         $connection = InvestigationConnection::create([
@@ -284,7 +285,7 @@ class InvestigationConnectionTest extends TestCase
         $this->assertEquals('forward', $visuals['arrowType']);
     }
 
-    /** @test */
+    #[Test]
     public function it_returns_relationship_properties()
     {
         $connection = InvestigationConnection::create([
@@ -307,7 +308,7 @@ class InvestigationConnectionTest extends TestCase
         $this->assertEquals('Some important notes', $props['notes']);
     }
 
-    /** @test */
+    #[Test]
     public function it_uses_custom_relationship_label()
     {
         $connection = InvestigationConnection::create([
@@ -322,7 +323,7 @@ class InvestigationConnectionTest extends TestCase
         $this->assertEquals('My Custom Relationship', $connection->display_label);
     }
 
-    /** @test */
+    #[Test]
     public function it_falls_back_to_relationship_type_label()
     {
         $connection = InvestigationConnection::create([
@@ -336,7 +337,7 @@ class InvestigationConnectionTest extends TestCase
         $this->assertEquals('Suspects', $connection->display_label);
     }
 
-    /** @test */
+    #[Test]
     public function it_calculates_confidence_level_correctly()
     {
         $lowConfidence = InvestigationConnection::create([
@@ -360,7 +361,7 @@ class InvestigationConnectionTest extends TestCase
         $this->assertEquals('medium', $mediumConfidence->confidence_level);
     }
 
-    /** @test */
+    #[Test]
     public function it_calculates_high_confidence_level()
     {
         $connection = InvestigationConnection::create([
@@ -374,7 +375,7 @@ class InvestigationConnectionTest extends TestCase
         $this->assertEquals('high', $connection->confidence_level);
     }
 
-    /** @test */
+    #[Test]
     public function it_checks_if_connection_involves_node()
     {
         $connection = InvestigationConnection::create([
@@ -389,7 +390,7 @@ class InvestigationConnectionTest extends TestCase
         $this->assertFalse($connection->involvesNode('non-existent-id'));
     }
 
-    /** @test */
+    #[Test]
     public function it_gets_other_node_id()
     {
         $connection = InvestigationConnection::create([
@@ -404,7 +405,7 @@ class InvestigationConnectionTest extends TestCase
         $this->assertNull($connection->getOtherNodeId('non-existent-id'));
     }
 
-    /** @test */
+    #[Test]
     public function it_has_investigation_relationship()
     {
         $connection = InvestigationConnection::create([
@@ -418,7 +419,7 @@ class InvestigationConnectionTest extends TestCase
         $this->assertEquals($this->investigation->record_id, $connection->investigation->record_id);
     }
 
-    /** @test */
+    #[Test]
     public function it_has_from_node_relationship()
     {
         $connection = InvestigationConnection::create([
@@ -432,7 +433,7 @@ class InvestigationConnectionTest extends TestCase
         $this->assertEquals($this->node1->record_id, $connection->fromNode->record_id);
     }
 
-    /** @test */
+    #[Test]
     public function it_has_to_node_relationship()
     {
         $connection = InvestigationConnection::create([
@@ -446,7 +447,7 @@ class InvestigationConnectionTest extends TestCase
         $this->assertEquals($this->node2->record_id, $connection->toNode->record_id);
     }
 
-    /** @test */
+    #[Test]
     public function it_stores_notes()
     {
         $connection = InvestigationConnection::create([
@@ -460,7 +461,7 @@ class InvestigationConnectionTest extends TestCase
         $this->assertEquals('Important connection details', $connection->notes);
     }
 
-    /** @test */
+    #[Test]
     public function it_casts_thickness_correctly()
     {
         $connection = InvestigationConnection::create([
@@ -474,7 +475,7 @@ class InvestigationConnectionTest extends TestCase
         $this->assertEquals(2.5, (float) $connection->thickness);
     }
 
-    /** @test */
+    #[Test]
     public function it_has_correct_anchor_constants()
     {
         $this->assertEquals('top', InvestigationConnection::ANCHOR_TOP);
@@ -487,7 +488,7 @@ class InvestigationConnectionTest extends TestCase
         $this->assertEquals('top-left', InvestigationConnection::ANCHOR_TOP_LEFT);
     }
 
-    /** @test */
+    #[Test]
     public function it_has_all_valid_anchors()
     {
         $this->assertCount(8, InvestigationConnection::VALID_ANCHORS);
@@ -501,7 +502,7 @@ class InvestigationConnectionTest extends TestCase
         $this->assertContains('top-left', InvestigationConnection::VALID_ANCHORS);
     }
 
-    /** @test */
+    #[Test]
     public function it_stores_anchor_positions()
     {
         $connection = InvestigationConnection::create([
@@ -517,7 +518,7 @@ class InvestigationConnectionTest extends TestCase
         $this->assertEquals('left', $connection->to_side);
     }
 
-    /** @test */
+    #[Test]
     public function it_includes_anchor_positions_in_visual_properties()
     {
         $connection = InvestigationConnection::create([
@@ -537,7 +538,7 @@ class InvestigationConnectionTest extends TestCase
         $this->assertEquals('top', $visuals['toSide']);
     }
 
-    /** @test */
+    #[Test]
     public function it_uses_default_anchor_positions()
     {
         $connection = InvestigationConnection::create([
@@ -554,7 +555,7 @@ class InvestigationConnectionTest extends TestCase
         $this->assertEquals('left', $visuals['toSide']);
     }
 
-    /** @test */
+    #[Test]
     public function it_has_correct_sentiment_constants()
     {
         $this->assertEquals('neutral', InvestigationConnection::SENTIMENT_NEUTRAL);
@@ -562,7 +563,7 @@ class InvestigationConnectionTest extends TestCase
         $this->assertEquals('negative', InvestigationConnection::SENTIMENT_NEGATIVE);
     }
 
-    /** @test */
+    #[Test]
     public function it_has_sentiment_color_mapping()
     {
         $colors = InvestigationConnection::SENTIMENT_COLORS;
@@ -576,7 +577,7 @@ class InvestigationConnectionTest extends TestCase
         $this->assertEquals('#ef4444', $colors['negative']);
     }
 
-    /** @test */
+    #[Test]
     public function it_stores_sentiment()
     {
         $connection = InvestigationConnection::create([
@@ -590,7 +591,7 @@ class InvestigationConnectionTest extends TestCase
         $this->assertEquals('positive', $connection->sentiment);
     }
 
-    /** @test */
+    #[Test]
     public function it_includes_sentiment_in_visual_properties()
     {
         $connection = InvestigationConnection::create([
@@ -609,7 +610,7 @@ class InvestigationConnectionTest extends TestCase
         $this->assertEquals('#ef4444', $visuals['sentimentColor']);
     }
 
-    /** @test */
+    #[Test]
     public function it_uses_neutral_sentiment_by_default()
     {
         $connection = InvestigationConnection::create([
@@ -625,7 +626,7 @@ class InvestigationConnectionTest extends TestCase
         $this->assertEquals('#6b7280', $visuals['sentimentColor']);
     }
 
-    /** @test */
+    #[Test]
     public function it_includes_sentiment_in_relationship_properties()
     {
         $connection = InvestigationConnection::create([
@@ -642,7 +643,7 @@ class InvestigationConnectionTest extends TestCase
         $this->assertEquals('positive', $props['sentiment']);
     }
 
-    /** @test */
+    #[Test]
     public function it_can_soft_delete()
     {
         $connection = InvestigationConnection::create([
@@ -664,7 +665,7 @@ class InvestigationConnectionTest extends TestCase
         $this->assertTrue($trashedConnection->deleted);
     }
 
-    /** @test */
+    #[Test]
     public function it_tracks_deleted_by()
     {
         $connection = InvestigationConnection::create([

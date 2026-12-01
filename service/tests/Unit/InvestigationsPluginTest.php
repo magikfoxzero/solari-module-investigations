@@ -10,6 +10,7 @@ use NewSolari\Investigations\Models\InvestigationNode;
 use NewSolari\Investigations\Models\InvestigationConnection;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
+use PHPUnit\Framework\Attributes\Test;
 
 class InvestigationsPluginTest extends TestCase
 {
@@ -42,7 +43,7 @@ class InvestigationsPluginTest extends TestCase
         $this->user->setSystemUser(true);
     }
 
-    /** @test */
+    #[Test]
     public function it_has_correct_plugin_metadata()
     {
         $this->assertEquals('investigations-meta-app', $this->plugin->getId());
@@ -50,14 +51,14 @@ class InvestigationsPluginTest extends TestCase
         $this->assertNotEmpty($this->plugin->getDescription());
     }
 
-    /** @test */
+    #[Test]
     public function it_returns_correct_container_model()
     {
         $model = $this->plugin->getContainerModel();
         $this->assertEquals(Investigation::class, $model);
     }
 
-    /** @test */
+    #[Test]
     public function it_has_validation_rules()
     {
         $rules = $this->plugin->getValidationRules();
@@ -67,7 +68,7 @@ class InvestigationsPluginTest extends TestCase
         $this->assertArrayHasKey('priority', $rules);
     }
 
-    /** @test */
+    #[Test]
     public function it_has_linkable_entity_types()
     {
         $types = $this->plugin->getLinkableEntityTypes();
@@ -87,7 +88,7 @@ class InvestigationsPluginTest extends TestCase
         $this->assertNotContains('blocknote', $types); // blocknote excluded from investigations
     }
 
-    /** @test */
+    #[Test]
     public function it_has_timeline_date_fields()
     {
         $fields = $this->plugin->getTimelineDateFields();
@@ -98,7 +99,7 @@ class InvestigationsPluginTest extends TestCase
         $this->assertArrayHasKey('task', $fields);
     }
 
-    /** @test */
+    #[Test]
     public function it_has_entity_visual_configs()
     {
         $configs = $this->plugin->getEntityVisualConfig();
@@ -112,13 +113,13 @@ class InvestigationsPluginTest extends TestCase
         $this->assertArrayHasKey('backgroundColor', $personConfig);
     }
 
-    /** @test */
+    #[Test]
     public function it_has_correct_permission_prefix()
     {
         $this->assertEquals('investigations', $this->plugin->getPermissionPrefix());
     }
 
-    /** @test */
+    #[Test]
     public function it_generates_correct_permission_names()
     {
         $this->assertEquals('investigations.create', $this->plugin->getPermissionName('create'));
@@ -128,7 +129,7 @@ class InvestigationsPluginTest extends TestCase
         $this->assertEquals('investigations.manage', $this->plugin->getPermissionName('manage'));
     }
 
-    /** @test */
+    #[Test]
     public function it_can_create_an_investigation()
     {
         $data = [
@@ -149,7 +150,7 @@ class InvestigationsPluginTest extends TestCase
         $this->assertEquals(Investigation::STATUS_OPEN, $investigation->status);
     }
 
-    /** @test */
+    #[Test]
     public function it_validates_required_fields()
     {
         $this->expectException(\Exception::class);
@@ -164,7 +165,7 @@ class InvestigationsPluginTest extends TestCase
         $this->plugin->createContainerItem($invalidData, $this->user);
     }
 
-    /** @test */
+    #[Test]
     public function it_can_get_investigations_query()
     {
         Investigation::create([
@@ -182,7 +183,7 @@ class InvestigationsPluginTest extends TestCase
         $this->assertGreaterThanOrEqual(1, $results->count());
     }
 
-    /** @test */
+    #[Test]
     public function it_can_get_statistics()
     {
         // Create some investigations
@@ -217,7 +218,7 @@ class InvestigationsPluginTest extends TestCase
         $this->assertGreaterThanOrEqual(1, $stats['open_investigations']);
     }
 
-    /** @test */
+    #[Test]
     public function it_has_node_validation_rules()
     {
         $rules = $this->plugin->getNodeValidationRules();
@@ -230,7 +231,7 @@ class InvestigationsPluginTest extends TestCase
         $this->assertArrayHasKey('y', $rules);
     }
 
-    /** @test */
+    #[Test]
     public function it_has_connection_validation_rules()
     {
         $rules = $this->plugin->getConnectionValidationRules();
@@ -241,7 +242,7 @@ class InvestigationsPluginTest extends TestCase
         $this->assertArrayHasKey('to_node_id', $rules);
     }
 
-    /** @test */
+    #[Test]
     public function it_has_canvas_state_validation_rules()
     {
         $rules = $this->plugin->getCanvasStateValidationRules();
@@ -252,7 +253,7 @@ class InvestigationsPluginTest extends TestCase
         $this->assertArrayHasKey('panY', $rules);
     }
 
-    /** @test */
+    #[Test]
     public function it_can_check_data_access_for_owner()
     {
         $investigation = Investigation::create([
@@ -267,7 +268,7 @@ class InvestigationsPluginTest extends TestCase
         $this->assertTrue($hasAccess);
     }
 
-    /** @test */
+    #[Test]
     public function it_can_check_data_access_for_public_records()
     {
         $investigation = Investigation::create([
@@ -292,7 +293,7 @@ class InvestigationsPluginTest extends TestCase
         $this->assertTrue($hasAccess);
     }
 
-    /** @test */
+    #[Test]
     public function it_denies_access_to_private_records_for_other_users()
     {
         $investigation = Investigation::create([
@@ -317,7 +318,7 @@ class InvestigationsPluginTest extends TestCase
         $this->assertFalse($hasAccess);
     }
 
-    /** @test */
+    #[Test]
     public function it_grants_access_to_system_users()
     {
         // Create a different user to own the investigation
@@ -343,7 +344,7 @@ class InvestigationsPluginTest extends TestCase
         $this->assertTrue($hasAccess);
     }
 
-    /** @test */
+    #[Test]
     public function owner_can_change_privacy()
     {
         $investigation = Investigation::create([
@@ -358,7 +359,7 @@ class InvestigationsPluginTest extends TestCase
         $this->assertTrue($canChange);
     }
 
-    /** @test */
+    #[Test]
     public function non_owner_cannot_change_privacy()
     {
         $investigation = Investigation::create([

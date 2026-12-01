@@ -11,6 +11,7 @@ use NewSolari\Investigations\Services\TimelineService;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
+use PHPUnit\Framework\Attributes\Test;
 
 class TimelineServiceTest extends TestCase
 {
@@ -55,7 +56,7 @@ class TimelineServiceTest extends TestCase
         ]);
     }
 
-    /** @test */
+    #[Test]
     public function it_extracts_empty_timeline_for_investigation_without_nodes()
     {
         $result = $this->service->extractTimeline($this->investigation, $this->user);
@@ -68,7 +69,7 @@ class TimelineServiceTest extends TestCase
         $this->assertEquals(0, $result['count']);
     }
 
-    /** @test */
+    #[Test]
     public function it_groups_events_by_day()
     {
         $events = [
@@ -86,7 +87,7 @@ class TimelineServiceTest extends TestCase
         $this->assertEquals(1, $grouped[1]['count']);
     }
 
-    /** @test */
+    #[Test]
     public function it_groups_events_by_week()
     {
         $events = [
@@ -103,7 +104,7 @@ class TimelineServiceTest extends TestCase
         $this->assertEquals(1, $grouped[1]['count']);
     }
 
-    /** @test */
+    #[Test]
     public function it_groups_events_by_month()
     {
         $events = [
@@ -121,7 +122,7 @@ class TimelineServiceTest extends TestCase
         $this->assertEquals(1, $grouped[1]['count']);
     }
 
-    /** @test */
+    #[Test]
     public function it_groups_events_by_year()
     {
         $events = [
@@ -139,14 +140,14 @@ class TimelineServiceTest extends TestCase
         $this->assertEquals(2, $grouped[1]['count']);
     }
 
-    /** @test */
+    #[Test]
     public function it_returns_empty_array_when_grouping_empty_events()
     {
         $grouped = $this->service->groupEventsByPeriod([], 'day');
         $this->assertEmpty($grouped);
     }
 
-    /** @test */
+    #[Test]
     public function it_skips_events_with_invalid_dates_when_grouping()
     {
         $events = [
@@ -161,7 +162,7 @@ class TimelineServiceTest extends TestCase
         $this->assertCount(2, $grouped);
     }
 
-    /** @test */
+    #[Test]
     public function it_filters_events_by_date_range()
     {
         $events = [
@@ -178,7 +179,7 @@ class TimelineServiceTest extends TestCase
         $this->assertEquals('node3', $filtered[1]['node_id']);
     }
 
-    /** @test */
+    #[Test]
     public function it_filters_events_with_only_start_date()
     {
         $events = [
@@ -194,7 +195,7 @@ class TimelineServiceTest extends TestCase
         $this->assertEquals('node3', $filtered[1]['node_id']);
     }
 
-    /** @test */
+    #[Test]
     public function it_filters_events_with_only_end_date()
     {
         $events = [
@@ -210,7 +211,7 @@ class TimelineServiceTest extends TestCase
         $this->assertEquals('node2', $filtered[1]['node_id']);
     }
 
-    /** @test */
+    #[Test]
     public function it_returns_all_events_without_date_filter()
     {
         $events = [
@@ -223,7 +224,7 @@ class TimelineServiceTest extends TestCase
         $this->assertCount(2, $filtered);
     }
 
-    /** @test */
+    #[Test]
     public function it_calculates_timeline_positions()
     {
         $events = [
@@ -247,7 +248,7 @@ class TimelineServiceTest extends TestCase
         $this->assertLessThan($positions['node3'], $positions['node2']);
     }
 
-    /** @test */
+    #[Test]
     public function it_distributes_events_evenly_when_same_day()
     {
         $events = [
@@ -265,14 +266,14 @@ class TimelineServiceTest extends TestCase
         $this->assertEqualsWithDelta($spacing, $positions['node3'] - $positions['node2'], 0.01);
     }
 
-    /** @test */
+    #[Test]
     public function it_returns_empty_positions_for_empty_events()
     {
         $positions = $this->service->calculateTimelinePositions([]);
         $this->assertEmpty($positions);
     }
 
-    /** @test */
+    #[Test]
     public function it_includes_period_dates_in_grouped_events()
     {
         $events = [
