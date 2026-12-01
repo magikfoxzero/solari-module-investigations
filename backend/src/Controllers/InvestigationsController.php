@@ -595,11 +595,12 @@ class InvestigationsController extends BaseController
             ], 201);
         } catch (\Illuminate\Validation\ValidationException $e) {
             return $this->errorResponse('Validation failed', 422, ['errors' => $e->errors()]);
-        } catch (\InvalidArgumentException $e) {
-            return $this->errorResponse($e->getMessage(), 400);
         } catch (HttpExceptionInterface|HttpResponseException|AuthenticationException|AuthorizationException|MalformedDataException $e) {
             throw $e;
         } catch (\Exception $e) {
+            // An \InvalidArgumentException was answered with its message and 400: any one (a date
+            // cast's parse error) showed its text. validateNodeData() refuses with a
+            // ValidationException now, the 422 above.
             Log::error('Add node failed', ['error' => $e->getMessage()]);
             return $this->errorResponse('Failed to add node', 500);
         }
@@ -1495,7 +1496,7 @@ class InvestigationsController extends BaseController
                 'investigation_id' => $investigationId,
                 'request_data' => $request->all(),
             ]);
-            return $this->errorResponse('Failed to add drawing: '.$e->getMessage(), 500);
+            return $this->errorResponse('Failed to add drawing', 500); // the exception's text is in the log above
         }
     }
 

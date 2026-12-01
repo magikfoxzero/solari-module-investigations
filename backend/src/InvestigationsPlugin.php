@@ -444,7 +444,11 @@ class InvestigationsPlugin extends MetaAppBase
         // Validate entity type is linkable (a string: 'required|string' passed)
         $entityType = ArrayShape::string($data, 'entity_type', DataOrigin::Input);
         if (! in_array($entityType, $this->getLinkableEntityTypes(), true)) {
-            throw new \InvalidArgumentException("Entity type '{$entityType}' is not linkable to investigations");
+            // a validation message (the controller shows it); an \InvalidArgumentException's
+            // message is exception text to the controller, which no longer echoes one
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'entity_type' => ["Entity type '{$entityType}' is not linkable to investigations"],
+            ]);
         }
 
         return self::validatedFields($validator);
