@@ -331,7 +331,10 @@ class InvestigationsController extends BaseController
                 return $this->errorResponse('Permission denied', 403);
             }
 
-            $query = $this->searchTermFrom($request); // ?q[]=x was a TypeError (500)
+            // core's rule (owner's answer 9): a blank term is a 400 "Search term is required" like
+            // every other module's search; it matched LIKE '%%' and listed every investigation.
+            // ?q[]=x was a TypeError (500); "0" is a term.
+            $query = $this->requiredSearchTermFrom($request);
             if ($query instanceof \Illuminate\Http\JsonResponse) {
                 return $query;
             }
