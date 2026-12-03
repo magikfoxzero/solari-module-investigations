@@ -16,6 +16,7 @@ use NewSolari\AIService\Exceptions\AIServiceException;
 use NewSolari\AIService\Exceptions\UnsupportedFileException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
 
@@ -539,11 +540,12 @@ class InvestigationAIController extends BaseController
                     if (!empty($normalizedTitle)) {
                         $existingTitleMap[$normalizedTitle] = $existingNode->record_id;
                     }
-                } elseif (!empty($existingNode->label_override)) {
-                    // Fallback to label_override if entity can't be resolved
-                    $normalizedTitle = strtolower(trim($existingNode->label_override));
-                    $existingTitleMap[$normalizedTitle] = $existingNode->record_id;
                 }
+                // A node whose record the caller may not read (or that resolves no record: masked
+                // the same way) is not matched by its label_override either: getVisibleNodesForUser()
+                // masks that label, and a submitted title equal to it came back as a reused node,
+                // which told the caller what the restricted node is labelled (INVEST 2026-12-02,
+                // MindMapApplyPropertyTest)
             }
 
             // Calculate starting position based on existing nodes to avoid overlap
@@ -555,109 +557,127 @@ class InvestigationAIController extends BaseController
             }
             $startY = $maxY + 250; // Start below existing nodes with some padding
 
-            $createdNodes = [];
-            $reusedNodes = [];
-            $nodeIdMap = []; // Map from generated ID to actual node record_id
-            $newNodeIndex = 0;
+            // The map's writes are one transaction: a failure midway (a node or connection that
+            // cannot be stored: the 500 below) keeps nothing - no record, node or connection of
+            // this map. Each write went in on its own, and such a failure kept what the map had
+            // created up to it (INVEST 2026-12-02; FIXUP-6). Every write here is this service's
+            // database: the records are created through their modules' models in process
+            // (createEntityFromNodeData()), no other service is called. An entity that cannot be
+            // created is still skipped (its insert fails on its own, the transaction goes on).
+            /** @var array{list<array{id: string, entity_type: string, entity_id: string, title: string}>, list<array{id: string, title: string, reused: true}>, list<array{id: string, from: string, to: string}>, int} $applied */
+            $applied = DB::transaction(function () use ($nodes, $connections, $investigation, $user, $existingConnections, $existingTitleMap, $startY): array {
+                $createdNodes = [];
+                $reusedNodes = [];
+                $nodeIdMap = []; // Map from generated ID to actual node record_id
+                $newNodeIndex = 0;
 
-            // Process each node - reuse existing or create new
-            foreach ($nodes as $node) {
-                $nodeData = [
-                    'id' => ArrayShape::string($node, 'id', DataOrigin::Input),
-                    'content' => ArrayShape::string($node, 'content', DataOrigin::Input),
-                    'type' => ArrayShape::string($node, 'type', DataOrigin::Input),
-                    'description' => ArrayShape::stringOrNull($node, 'description', DataOrigin::Input) ?? '',
-                    'startDate' => ArrayShape::stringOrNull($node, 'startDate', DataOrigin::Input),
-                    'endDate' => ArrayShape::stringOrNull($node, 'endDate', DataOrigin::Input),
-                ];
-                $normalizedContent = strtolower(trim($nodeData['content']));
-
-                // Check if a node with this title already exists on the canvas
-                if (isset($existingTitleMap[$normalizedContent])) {
-                    // Reuse existing node
-                    $nodeIdMap[$nodeData['id']] = $existingTitleMap[$normalizedContent];
-                    $reusedNodes[] = [
-                        'id' => $existingTitleMap[$normalizedContent],
-                        'title' => $nodeData['content'],
-                        'reused' => true,
+                // Process each node - reuse existing or create new
+                foreach ($nodes as $node) {
+                    $nodeData = [
+                        'id' => ArrayShape::string($node, 'id', DataOrigin::Input),
+                        'content' => ArrayShape::string($node, 'content', DataOrigin::Input),
+                        'type' => ArrayShape::string($node, 'type', DataOrigin::Input),
+                        'description' => ArrayShape::stringOrNull($node, 'description', DataOrigin::Input) ?? '',
+                        'startDate' => ArrayShape::stringOrNull($node, 'startDate', DataOrigin::Input),
+                        'endDate' => ArrayShape::stringOrNull($node, 'endDate', DataOrigin::Input),
                     ];
-                } else {
-                    // Create appropriate entity based on AI node type
-                    $entityResult = $this->createEntityFromNodeData($nodeData, $user, $investigation->record_id);
-                    if ($entityResult === null) {
-                        continue; // Skip if entity creation failed
+                    $normalizedContent = strtolower(trim($nodeData['content']));
+
+                    // Check if a node with this title already exists on the canvas
+                    if (isset($existingTitleMap[$normalizedContent])) {
+                        // Reuse existing node
+                        $nodeIdMap[$nodeData['id']] = $existingTitleMap[$normalizedContent];
+                        $reusedNodes[] = [
+                            'id' => $existingTitleMap[$normalizedContent],
+                            'title' => $nodeData['content'],
+                            'reused' => true,
+                        ];
+                    } else {
+                        // Create appropriate entity based on AI node type
+                        $entityResult = $this->createEntityFromNodeData($nodeData, $user, $investigation->record_id);
+                        if ($entityResult === null) {
+                            continue; // Skip if entity creation failed
+                        }
+
+                        // Calculate position in a grid layout starting from startY
+                        $row = intdiv($newNodeIndex, 4);
+                        $col = $newNodeIndex % 4;
+                        $posX = 100 + ($col * 300);
+                        $posY = $startY + ($row * 200);
+
+                        // Add the entity as a node to the investigation
+                        $investigationNode = $investigation->nodes()->create([
+                            'entity_type' => $entityResult['entity_type'],
+                            'entity_id' => $entityResult['entity_id'],
+                            'x' => $posX,
+                            'y' => $posY,
+                            'tags' => isset($node['tags']) ? ArrayShape::array($node, 'tags', DataOrigin::Input) : [],
+                            'partition_id' => $user->getPartitionId(),
+                        ]);
+
+                        $nodeIdMap[$nodeData['id']] = $investigationNode->record_id;
+                        $existingTitleMap[$normalizedContent] = $investigationNode->record_id;
+                        $createdNodes[] = [
+                            'id' => $investigationNode->record_id,
+                            'entity_type' => $entityResult['entity_type'],
+                            'entity_id' => $entityResult['entity_id'],
+                            'title' => $nodeData['content'],
+                        ];
+                        $newNodeIndex++;
                     }
-
-                    // Calculate position in a grid layout starting from startY
-                    $row = intdiv($newNodeIndex, 4);
-                    $col = $newNodeIndex % 4;
-                    $posX = 100 + ($col * 300);
-                    $posY = $startY + ($row * 200);
-
-                    // Add the entity as a node to the investigation
-                    $investigationNode = $investigation->nodes()->create([
-                        'entity_type' => $entityResult['entity_type'],
-                        'entity_id' => $entityResult['entity_id'],
-                        'x' => $posX,
-                        'y' => $posY,
-                        'tags' => isset($node['tags']) ? ArrayShape::array($node, 'tags', DataOrigin::Input) : [],
-                        'partition_id' => $user->getPartitionId(),
-                    ]);
-
-                    $nodeIdMap[$nodeData['id']] = $investigationNode->record_id;
-                    $existingTitleMap[$normalizedContent] = $investigationNode->record_id;
-                    $createdNodes[] = [
-                        'id' => $investigationNode->record_id,
-                        'entity_type' => $entityResult['entity_type'],
-                        'entity_id' => $entityResult['entity_id'],
-                        'title' => $nodeData['content'],
-                    ];
-                    $newNodeIndex++;
                 }
-            }
 
-            // Build a set of existing connections to avoid duplicates
-            $existingConnectionSet = [];
-            foreach ($existingConnections as $conn) {
-                $key = $conn->from_node_id . '->' . $conn->to_node_id;
-                $existingConnectionSet[$key] = true;
-            }
+                // Build a set of existing connections to avoid duplicates: a pair in either direction,
+                // as accept-connection counts a connection as existing (the reverse of an existing one
+                // was created as a second connection of the pair)
+                $existingConnectionSet = [];
+                foreach ($existingConnections as $conn) {
+                    $existingConnectionSet[self::pairKey($conn->from_node_id, $conn->to_node_id)] = true;
+                }
 
-            // Create connections between nodes (only if they don't already exist)
-            $createdConnections = [];
-            $skippedConnections = 0;
-            foreach ($connections as $connData) {
-                $fromNodeId = $nodeIdMap[ArrayShape::string($connData, 'fromId', DataOrigin::Input)] ?? null;
-                $toNodeId = $nodeIdMap[ArrayShape::string($connData, 'toId', DataOrigin::Input)] ?? null;
+                // Create connections between nodes (only if they don't already exist)
+                $createdConnections = [];
+                $skippedConnections = 0;
+                foreach ($connections as $connData) {
+                    $fromNodeId = $nodeIdMap[ArrayShape::string($connData, 'fromId', DataOrigin::Input)] ?? null;
+                    $toNodeId = $nodeIdMap[ArrayShape::string($connData, 'toId', DataOrigin::Input)] ?? null;
 
-                if ($fromNodeId && $toNodeId) {
-                    $connectionKey = $fromNodeId . '->' . $toNodeId;
+                    if ($fromNodeId && $toNodeId) {
+                        $connectionKey = self::pairKey($fromNodeId, $toNodeId);
 
-                    // Check if connection already exists
-                    if (isset($existingConnectionSet[$connectionKey])) {
-                        $skippedConnections++;
-                        continue;
+                        // Check if connection already exists; and no node to itself (a map connection
+                        // from a node to itself, or between two map nodes that reuse one canvas node),
+                        // which storeConnection() and accept-connection refuse
+                        if ($fromNodeId === $toNodeId || isset($existingConnectionSet[$connectionKey])) {
+                            $skippedConnections++;
+                            continue;
+                        }
+
+                        $connection = $investigation->connections()->create([
+                            'from_node_id' => $fromNodeId,
+                            'to_node_id' => $toNodeId,
+                            // the label (max 100) into relationship_type, a varchar(64): a longer one
+                            // was a database error on MySQL, a 500 for the whole map
+                            'relationship_type' => mb_substr(ArrayShape::stringOrNull($connData, 'label', DataOrigin::Input) ?? 'related', 0, 64),
+                            'sentiment' => $connData['relationshipType'] ?? 'neutral',
+                            'style' => 'solid',
+                            'path_type' => 'curved',
+                            'arrow_type' => 'forward',
+                            'partition_id' => $user->getPartitionId(),
+                        ]);
+
+                        $existingConnectionSet[$connectionKey] = true;
+                        $createdConnections[] = [
+                            'id' => $connection->record_id,
+                            'from' => $fromNodeId,
+                            'to' => $toNodeId,
+                        ];
                     }
-
-                    $connection = $investigation->connections()->create([
-                        'from_node_id' => $fromNodeId,
-                        'to_node_id' => $toNodeId,
-                        'relationship_type' => $connData['label'] ?? 'related',
-                        'sentiment' => $connData['relationshipType'] ?? 'neutral',
-                        'style' => 'solid',
-                        'path_type' => 'curved',
-                        'arrow_type' => 'forward',
-                        'partition_id' => $user->getPartitionId(),
-                    ]);
-
-                    $existingConnectionSet[$connectionKey] = true;
-                    $createdConnections[] = [
-                        'id' => $connection->record_id,
-                        'from' => $fromNodeId,
-                        'to' => $toNodeId,
-                    ];
                 }
-            }
+
+                return [$createdNodes, $reusedNodes, $createdConnections, $skippedConnections];
+            });
+            [$createdNodes, $reusedNodes, $createdConnections, $skippedConnections] = $applied;
 
             return $this->successResponse([
                 'nodesCreated' => count($createdNodes),
@@ -772,6 +792,12 @@ class InvestigationAIController extends BaseController
             ]);
             return null;
         }
+    }
+
+    /** The key of a connection's pair of nodes, the same in either direction. */
+    private static function pairKey(string $a, string $b): string
+    {
+        return strcmp($a, $b) < 0 ? "{$a}|{$b}" : "{$b}|{$a}";
     }
 
     /**
@@ -933,6 +959,13 @@ class InvestigationAIController extends BaseController
             // strings: validated above
             $keepNodeId = $request->string('keepNodeId')->toString();
             $deleteNodeId = $request->string('deleteNodeId')->toString();
+
+            // A node merged into itself was deleted with every connection it had ("merged
+            // successfully"): an AI answer naming one node twice was offered, and the SPA accepts
+            // what it is offered (INVEST 2026-12-02, SuggestionNarrowingPropertyTest)
+            if ($keepNodeId === $deleteNodeId) {
+                return $this->errorResponse('Cannot merge a node with itself', 422);
+            }
 
             // Verify both nodes exist in this investigation
             $keepNode = $investigation->nodes()->where('record_id', $keepNodeId)->first();

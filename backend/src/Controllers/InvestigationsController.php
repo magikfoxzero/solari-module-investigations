@@ -1244,16 +1244,10 @@ class InvestigationsController extends BaseController
             // Use TimelineService to extract timeline data
             $timelineData = $this->getTimelineService()->extractTimeline($investigation, $user);
 
-            // Optional: group by period if requested
-            $groupBy = $request->string('group_by')->toString();
-            if (in_array($groupBy, ['day', 'week', 'month', 'year'], true)) {
-                $timelineData['grouped'] = $this->getTimelineService()->groupEventsByPeriod(
-                    $timelineData['events'],
-                    $groupBy
-                );
-            }
-
-            // Optional: filter by date range
+            // Optional: filter by date range - first, so the groups below hold the same events as
+            // `events`. The groups were made before the filter, from every event: `grouped` held
+            // events outside the range asked for (INVEST 2026-12-02; FIXUP-6). date_range stays the
+            // whole timeline's (extractTimeline()).
             $startDate = $request->filled('start_date') ? $request->string('start_date')->toString() : null;
             $endDate = $request->filled('end_date') ? $request->string('end_date')->toString() : null;
             if ($startDate || $endDate) {
@@ -1263,6 +1257,15 @@ class InvestigationsController extends BaseController
                     $endDate
                 );
                 $timelineData['count'] = count($timelineData['events']);
+            }
+
+            // Optional: group by period if requested (the events as filtered)
+            $groupBy = $request->string('group_by')->toString();
+            if (in_array($groupBy, ['day', 'week', 'month', 'year'], true)) {
+                $timelineData['grouped'] = $this->getTimelineService()->groupEventsByPeriod(
+                    $timelineData['events'],
+                    $groupBy
+                );
             }
 
             return $this->successResponse($timelineData);
@@ -1366,10 +1369,11 @@ class InvestigationsController extends BaseController
 
             $layoutService = $this->getLayoutService();
             // client input: a layout_type of null or an array reached isValidLayoutType(string), a
-            // TypeError (500); the layout options were the whole body, cast with (float)
+            // TypeError (500); the layout options were the whole body, cast with (float), then
+            // any number ("1e400" was INF: a 500), now each in its range (optionRules())
             $request->validate([
                 'layout_type' => 'nullable|string',
-                ...array_fill_keys($layoutService->optionNames(), 'nullable|numeric'),
+                ...$layoutService->optionRules(),
             ]);
             $layoutType = $request->filled('layout_type') ? $request->string('layout_type')->toString() : 'grid';
             $options = [];
@@ -1381,6 +1385,18 @@ class InvestigationsController extends BaseController
 
             if (!$layoutService->isValidLayoutType($layoutType)) {
                 return $this->errorResponse('Invalid layout type. Valid types: ' . implode(', ', $layoutService->getValidLayoutTypes()), 400);
+            }
+
+            // A layout whose cost grows with the square of the canvas has a node cap
+            // (LayoutService::MAX_NODES): force-directed on a canvas of 1000 nodes took minutes of a
+            // worker (INVEST 2026-12-02; FIXUP-6). Past it nothing is computed or moved.
+            $maxNodes = $layoutService->maxNodes($layoutType);
+            $nodeCount = $investigation->nodes->count();
+            if ($maxNodes !== null && $nodeCount > $maxNodes) {
+                return $this->errorResponse(
+                    "The {$layoutType} layout can arrange at most {$maxNodes} nodes, and this canvas has {$nodeCount}. Choose another layout.",
+                    422
+                );
             }
 
             // what the layout reads of the canvas (each node's id, position and size; each

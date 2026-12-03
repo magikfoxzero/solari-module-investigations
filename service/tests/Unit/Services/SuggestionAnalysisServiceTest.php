@@ -2,6 +2,7 @@
 
 namespace Tests\Unit\Services;
 
+use NewSolari\Events\Models\Event;
 use NewSolari\Identity\Models\IdentityPartition;
 use NewSolari\Identity\Models\IdentityUser;
 use NewSolari\Investigations\InvestigationsPlugin;
@@ -397,8 +398,8 @@ class SuggestionAnalysisServiceTest extends TestCase
         InvestigationNode::create([
             'record_id' => 'uuid-test-node-1',
             'investigation_id' => $this->investigation->record_id,
-            'entity_type' => 'person',
-            'entity_id' => 'uuid-test-person-1',
+            'entity_type' => 'event',
+            'entity_id' => $this->record('uuid-test-person-1'),
             'partition_id' => $this->partition->record_id,
             'x' => 100,
             'y' => 100,
@@ -407,8 +408,8 @@ class SuggestionAnalysisServiceTest extends TestCase
         InvestigationNode::create([
             'record_id' => 'uuid-test-node-2',
             'investigation_id' => $this->investigation->record_id,
-            'entity_type' => 'person',
-            'entity_id' => 'uuid-test-person-2',
+            'entity_type' => 'event',
+            'entity_id' => $this->record('uuid-test-person-2'),
             'partition_id' => $this->partition->record_id,
             'x' => 300,
             'y' => 100,
@@ -473,8 +474,8 @@ class SuggestionAnalysisServiceTest extends TestCase
         InvestigationNode::create([
             'record_id' => 'semantic-node-1',
             'investigation_id' => $this->investigation->record_id,
-            'entity_type' => 'person',
-            'entity_id' => 'person-jon-doe',
+            'entity_type' => 'event',
+            'entity_id' => $this->record('person-jon-doe'),
             'partition_id' => $this->partition->record_id,
             'label_override' => 'Jon Doe',
             'x' => 100,
@@ -484,8 +485,8 @@ class SuggestionAnalysisServiceTest extends TestCase
         InvestigationNode::create([
             'record_id' => 'semantic-node-2',
             'investigation_id' => $this->investigation->record_id,
-            'entity_type' => 'person',
-            'entity_id' => 'person-john-doe',
+            'entity_type' => 'event',
+            'entity_id' => $this->record('person-john-doe'),
             'partition_id' => $this->partition->record_id,
             'label_override' => 'John Doe',
             'x' => 300,
@@ -527,8 +528,8 @@ class SuggestionAnalysisServiceTest extends TestCase
         InvestigationNode::create([
             'record_id' => 'ai-conn-node-1',
             'investigation_id' => $this->investigation->record_id,
-            'entity_type' => 'person',
-            'entity_id' => 'person-employee',
+            'entity_type' => 'event',
+            'entity_id' => $this->record('person-employee'),
             'partition_id' => $this->partition->record_id,
             'label_override' => 'John Smith',
             'x' => 100,
@@ -538,8 +539,8 @@ class SuggestionAnalysisServiceTest extends TestCase
         InvestigationNode::create([
             'record_id' => 'ai-conn-node-2',
             'investigation_id' => $this->investigation->record_id,
-            'entity_type' => 'entity',
-            'entity_id' => 'company-acme',
+            'entity_type' => 'event',
+            'entity_id' => $this->record('company-acme'),
             'partition_id' => $this->partition->record_id,
             'label_override' => 'Acme Corp',
             'x' => 300,
@@ -583,7 +584,7 @@ class SuggestionAnalysisServiceTest extends TestCase
         foreach ([1 => ['person', 'Jane Roe'], 2 => ['entity', 'Roe Holdings']] as $i => [$type, $label]) {
             InvestigationNode::create([
                 'record_id' => "ai-def-node-$i", 'investigation_id' => $this->investigation->record_id,
-                'entity_type' => $type, 'entity_id' => "ai-def-entity-$i", 'partition_id' => $this->partition->record_id,
+                'entity_type' => 'event', 'entity_id' => $this->record("ai-def-entity-$i"), 'partition_id' => $this->partition->record_id,
                 'label_override' => $label, 'x' => 100 * $i, 'y' => 100,
             ]);
         }
@@ -636,8 +637,8 @@ class SuggestionAnalysisServiceTest extends TestCase
         InvestigationNode::create([
             'record_id' => 'sort-node-1',
             'investigation_id' => $this->investigation->record_id,
-            'entity_type' => 'person',
-            'entity_id' => 'sort-person-1',
+            'entity_type' => 'event',
+            'entity_id' => $this->record('sort-person-1'),
             'partition_id' => $this->partition->record_id,
             'x' => 100,
             'y' => 100,
@@ -646,8 +647,8 @@ class SuggestionAnalysisServiceTest extends TestCase
         InvestigationNode::create([
             'record_id' => 'sort-node-2',
             'investigation_id' => $this->investigation->record_id,
-            'entity_type' => 'person',
-            'entity_id' => 'sort-person-2',
+            'entity_type' => 'event',
+            'entity_id' => $this->record('sort-person-2'),
             'partition_id' => $this->partition->record_id,
             'x' => 200,
             'y' => 100,
@@ -656,8 +657,8 @@ class SuggestionAnalysisServiceTest extends TestCase
         InvestigationNode::create([
             'record_id' => 'sort-node-3',
             'investigation_id' => $this->investigation->record_id,
-            'entity_type' => 'person',
-            'entity_id' => 'sort-person-3',
+            'entity_type' => 'event',
+            'entity_id' => $this->record('sort-person-3'),
             'partition_id' => $this->partition->record_id,
             'x' => 300,
             'y' => 100,
@@ -674,6 +675,20 @@ class SuggestionAnalysisServiceTest extends TestCase
         // Last suggestion should have lowest confidence (0.5 for AI connection)
         $lastIndex = count($result['suggestions']) - 1;
         $this->assertEquals(0.5, $result['suggestions'][$lastIndex]['confidence']);
+    }
+
+    /**
+     * A record the test user may read, for a node to link: a node whose record does not resolve is
+     * restricted (masked on the canvas), and no suggestion names one (INVEST 2026-12-02).
+     */
+    private function record(string $id): string
+    {
+        (new Event())->forceFill([
+            'record_id' => $id, 'title' => $id, 'description' => 'x', 'start_date' => '2026-01-01', 'end_date' => '2026-01-01',
+            'partition_id' => $this->partition->record_id, 'created_by' => $this->user->record_id, 'is_public' => false,
+        ])->save();
+
+        return $id;
     }
 
     /**

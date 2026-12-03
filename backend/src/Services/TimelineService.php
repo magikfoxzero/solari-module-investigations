@@ -198,10 +198,14 @@ class TimelineService
             try {
                 $date = Carbon::parse($event['date']);
 
+                // a week by its ISO year ('o'), as its number ('W') is ISO: with the calendar year
+                // ('Y'), 29-31 December in week 1 of the next year joined January's week 1 (a
+                // period that does not contain them), and 1-3 January in week 53 were a group of
+                // their own (INVEST 2026-12-02, TimelinePropertyTest)
                 $key = match ($period) {
                     'year' => $date->format('Y'),
                     'month' => $date->format('Y-m'),
-                    'week' => $date->format('Y-W'),
+                    'week' => $date->format('o-W'),
                     'day' => $date->format('Y-m-d'),
                     default => $date->format('Y-m-d'),
                 };

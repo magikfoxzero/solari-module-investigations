@@ -410,8 +410,11 @@ class InvestigationsPlugin extends MetaAppBase
             'investigation_id' => 'required|string|max:36|exists:investigations,record_id',
             'entity_type' => 'required|string|max:64',
             'entity_id' => 'required|string|max:36',
-            'x' => 'nullable|numeric',
-            'y' => 'nullable|numeric',
+            // the canvas's positions, as updateNode() / updateNodePositions() / bulk take them: any
+            // number was taken on create (and restore), and one past decimal(10,2) was a database
+            // error on MySQL (a 500; INVEST 2026-12-02)
+            'x' => 'nullable|numeric|between:-100000,100000',
+            'y' => 'nullable|numeric|between:-100000,100000',
             'width' => 'nullable|numeric|min:50|max:800',
             'height' => 'nullable|numeric|min:30|max:600',
             'z_index' => 'nullable|integer',

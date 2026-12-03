@@ -83,9 +83,14 @@ class SuggestionAnalysisService
             }
         }
 
-        // Find missing database connections
+        // Find missing database connections (one suggestion a pair: two relationship rows between
+        // two records, of two types or in both directions, were two suggestions of one connection,
+        // and accept-connection refuses the second as existing)
         $dbConnections = $this->findMissingDatabaseConnections($visibleNodes, $existingConnections, $investigation->partition_id);
         foreach ($dbConnections as $conn) {
+            if ($this->isConnectionAlreadySuggested($connections, $conn['fromNode']['record_id'], $conn['toNode']['record_id'])) {
+                continue;
+            }
             $connections[] = $conn + ['type' => 'database_connection'];
         }
 
@@ -193,15 +198,19 @@ class SuggestionAnalysisService
         $duplicates = [];
 
         $entities = $this->entitiesForAI($nodes);
+        $readable = self::readable($nodes);
 
         try {
             $aiResult = $this->aiService->detectSemanticDuplicates($entities);
 
             foreach ($aiResult['duplicates'] as $dup) {
-                $node1 = $this->findNodeById($nodes, $dup['id1']);
-                $node2 = $this->findNodeById($nodes, $dup['id2']);
+                // nodes whose record the user may read (restricted nodes all look alike to the AI:
+                // "Restricted Entity" of one type), and two of them: a pair of one node, accepted,
+                // merged the node into itself and deleted it with every connection it had
+                $node1 = $this->findNodeById($readable, $dup['id1']);
+                $node2 = $this->findNodeById($readable, $dup['id2']);
 
-                if (!$node1 || !$node2) {
+                if (!$node1 || !$node2 || $dup['id1'] === $dup['id2']) {
                     continue;
                 }
 
@@ -283,8 +292,9 @@ class SuggestionAnalysisService
             $sourceNode = $nodeByEntityKey[$sourceKey] ?? null;
             $targetNode = $nodeByEntityKey[$targetKey] ?? null;
 
-            // Both entities must be on canvas
-            if (!$sourceNode || !$targetNode) {
+            // Both entities must be on canvas, and two of them (a record related to itself is no
+            // connection to suggest)
+            if (!$sourceNode || !$targetNode || self::nodeId($sourceNode) === self::nodeId($targetNode)) {
                 continue;
             }
 
@@ -299,8 +309,8 @@ class SuggestionAnalysisService
             $connections[] = [
                 'fromNode' => $this->formatNodeForResponse($sourceNode),
                 'toNode' => $this->formatNodeForResponse($targetNode),
-                'relationshipType' => $rel->relationship_type ?? 'related_to',
-                'relationshipLabel' => ucfirst(str_replace('_', ' ', $rel->relationship_type ?? 'Related To')),
+                'relationshipType' => self::fit($rel->relationship_type ?? 'related_to', self::TYPE_LENGTH),
+                'relationshipLabel' => self::fit(ucfirst(str_replace('_', ' ', $rel->relationship_type ?? 'Related To')), self::LABEL_LENGTH),
                 'confidence' => 1.0,
                 'reason' => 'Existing relationship found in database',
             ];
@@ -322,15 +332,18 @@ class SuggestionAnalysisService
         $connections = [];
 
         $entities = $this->entitiesForAI($nodes);
+        $readable = self::readable($nodes);
 
         try {
             $aiResult = $this->aiService->suggestMissingConnections($entities, $existingForAI);
 
             foreach ($aiResult['suggestions'] as $suggestion) {
-                $fromNode = $this->findNodeById($nodes, $suggestion['fromId']);
-                $toNode = $this->findNodeById($nodes, $suggestion['toId']);
+                // readable nodes, two of them (as findSemanticDuplicates(); accept-connection
+                // refuses a self-connection)
+                $fromNode = $this->findNodeById($readable, $suggestion['fromId']);
+                $toNode = $this->findNodeById($readable, $suggestion['toId']);
 
-                if (!$fromNode || !$toNode) {
+                if (!$fromNode || !$toNode || $suggestion['fromId'] === $suggestion['toId']) {
                     continue;
                 }
 
@@ -343,8 +356,8 @@ class SuggestionAnalysisService
                 $connections[] = [
                     'fromNode' => $this->formatNodeForResponse($fromNode),
                     'toNode' => $this->formatNodeForResponse($toNode),
-                    'relationshipType' => self::textOr($suggestion['type'], 'associated_with'),
-                    'relationshipLabel' => self::textOr($suggestion['label'], 'Associated With'),
+                    'relationshipType' => self::fit(self::textOr($suggestion['type'], 'associated_with'), self::TYPE_LENGTH),
+                    'relationshipLabel' => self::fit(self::textOr($suggestion['label'], 'Associated With'), self::LABEL_LENGTH),
                     'confidence' => self::confidenceOr($suggestion['confidence'], 0.7),
                     'reason' => self::textOr($suggestion['reason'], 'AI suggests these entities may be connected'),
                 ];
@@ -364,13 +377,42 @@ class SuggestionAnalysisService
      */
     private static function textOr(string $value, string $default): string
     {
-        return $value !== '' ? $value : $default;
+        // blank is empty too: accept-connection gets it trimmed to nothing
+        return trim($value) !== '' ? $value : $default;
     }
 
-    /** $confidence, or $default when the model gave none (AIResults: 0.0; it is asked for >= 0.7). */
+    /**
+     * $confidence, or $default when the model gave none (AIResults: 0.0; it is asked for >= 0.7).
+     * AIResults::confidence() keeps a confidence finite and within [0, 1] (ai-service AI-04: a
+     * model's 95 was shown as 9500%, and "1e400", INF once read, could not be encoded, a 500), so
+     * this is within (0, 1] (SuggestionNarrowingPropertyTest).
+     */
     private static function confidenceOr(float $confidence, float $default): float
     {
         return $confidence > 0.0 ? $confidence : $default;
+    }
+
+    /** accept-connection's limits ('relationshipType' max:50, 'relationshipLabel' max:100): a suggestion past them could not be accepted (a 422) */
+    private const TYPE_LENGTH = 50;
+
+    private const LABEL_LENGTH = 100;
+
+    /** $text cut to $length characters. */
+    private static function fit(string $text, int $length): string
+    {
+        return mb_substr($text, 0, $length);
+    }
+
+    /**
+     * The nodes whose record the user may read (getVisibleNodesForUser()'s can_access): the only
+     * ones a suggestion may name, as findMissingDatabaseConnections() already had it.
+     *
+     * @param array<int, array<string, mixed>> $nodes
+     * @return list<array<string, mixed>>
+     */
+    private static function readable(array $nodes): array
+    {
+        return array_values(array_filter($nodes, fn (array $node): bool => ! empty($node['can_access'])));
     }
 
     /**
@@ -380,6 +422,12 @@ class SuggestionAnalysisService
      */
     public function mergeNodes(Investigation $investigation, string $keepNodeId, string $deleteNodeId): array
     {
+        // a node merged into itself: every connection of it found itself as the existing one and
+        // was deleted, then the node (acceptDuplicateSuggestion() refuses it first, a 422)
+        if ($keepNodeId === $deleteNodeId) {
+            throw new \InvalidArgumentException('A node cannot be merged into itself');
+        }
+
         $transferredCount = 0;
 
         DB::transaction(function () use ($investigation, $keepNodeId, $deleteNodeId, &$transferredCount) {

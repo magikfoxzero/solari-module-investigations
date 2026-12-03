@@ -59,6 +59,16 @@ class LayoutService
             return [];
         }
 
+        // Only connections between the nodes given: the hierarchical and radial layouts walk the
+        // connections and placed an end that is not one of these nodes as a node of its own (a
+        // position, and a node_count, for a node not on the canvas; INVEST 2026-12-02)
+        $nodeIds = [];
+        foreach ($nodes as $node) {
+            $nodeIds[$node['record_id']] = true;
+        }
+        $connections = array_values(array_filter($connections,
+            fn (array $connection): bool => isset($nodeIds[$connection['from_node_id']], $nodeIds[$connection['to_node_id']])));
+
         // Merge options with defaults
         $opts = array_merge($this->defaults, $options);
         $padding = $opts['padding'];
@@ -185,8 +195,12 @@ class LayoutService
             $queue[] = ['id' => $root, 'level' => 0];
         }
 
-        while (!empty($queue)) {
-            $current = array_shift($queue);
+        // The queue is read from its head index, never shifted: array_shift() moves every
+        // element left, so a wide level made the walk quadratic (as the max() below once per
+        // node left over; FIXUP-6, 2026-12-02: 3.1 s for 50,000 nodes, 0.4 s for 20,000). The
+        // same nodes in the same order, so the same positions.
+        for ($head = 0; $head < count($queue); $head++) {
+            $current = $queue[$head];
             $nodeId = $current['id'];
             $level = $current['level'];
 
@@ -203,10 +217,10 @@ class LayoutService
             }
         }
 
-        // Add unvisited nodes to the last level
+        // Add unvisited nodes to the last level (adding to it leaves it the last)
+        $maxLevel = max(array_keys($levels)); // the BFS always placed a root at level 0
         foreach ($nodes as $node) {
             if (!isset($visited[$node['record_id']])) {
-                $maxLevel = max(array_keys($levels)); // the BFS always placed a root at level 0
                 $levels[$maxLevel][] = $node['record_id'];
             }
         }
@@ -297,8 +311,10 @@ class LayoutService
         $visited = [$centerNode => true];
         $queue = [['id' => $centerNode, 'ring' => 0]];
 
-        while (!empty($queue)) {
-            $current = array_shift($queue);
+        // read from its head index, never shifted (as the hierarchical layout's: array_shift()
+        // made a wide ring quadratic; FIXUP-6). The same nodes in the same order.
+        for ($head = 0; $head < count($queue); $head++) {
+            $current = $queue[$head];
             $nodeId = $current['id'];
             $ring = $current['ring'];
 
@@ -318,33 +334,50 @@ class LayoutService
             }
         }
 
-        // Add any unvisited nodes to the last ring
+        // Add any unvisited nodes past the last ring, each on a ring of its own (as before: the
+        // last ring's number was looked up again for every such node - max() over every ring, so
+        // quadratic in them, 6.8 s for 50,000 unconnected nodes; now counted on; FIXUP-6)
+        $maxRing = max(array_keys($rings)); // the BFS always placed the center in ring 0
         foreach ($nodes as $node) {
             if (!isset($visited[$node['record_id']])) {
-                $maxRing = max(array_keys($rings)); // the BFS always placed the center in ring 0
-                $rings[$maxRing + 1][] = $node['record_id'];
+                $maxRing++;
+                $rings[$maxRing][] = $node['record_id'];
             }
         }
 
         // Place center node
         $positions[$centerNode] = ['x' => $centerX, 'y' => $centerY];
 
+        // Two nodes (of the size assumed here) at least $minDistance apart, centre to centre, are
+        // $minGap apart on one axis at least: closer on both axes is closer than the corner
+        // (nodeWidth + minGap, nodeHeight + minGap). Every ring is that far from the previous one
+        // and every two neighbours in a ring are (a chord of 2r * sin(pi / n)). Rings were a fixed
+        // 160 apart (less than a node's width: the nodes at 3 and 9 o'clock of consecutive rings
+        // overlapped), and a ring pushed out by its node count could land on the next ring
+        // (INVEST 2026-12-02, LayoutPropertyTest).
+        $minDistance = hypot($nodeWidth + $minGap, $nodeHeight + $minGap);
+
         // Place nodes in concentric rings
-        $baseRadius = max(300, $nodeWidth * 1.5 + $minGap); // Start with adequate radius
-        $ringSpacing = max($nodeHeight + $minGap * 2, 150); // Space between rings
+        $baseRadius = max(300, $nodeWidth * 1.5 + $minGap, $minDistance); // Start with adequate radius
+        $ringSpacing = max($nodeHeight + $minGap * 2, 150, $minDistance); // Space between rings
 
         ksort($rings);
+        $previousRadius = 0.0;
         foreach ($rings as $ring => $nodeIds) {
             if ($ring === 0) continue; // Skip center node
 
-            // Calculate radius for this ring
-            $radius = $baseRadius + (($ring - 1) * $ringSpacing);
+            // Calculate radius for this ring: past the previous ring
+            $radius = $ring === 1 ? $baseRadius : $previousRadius + $ringSpacing;
 
-            // Ensure radius is large enough so nodes don't overlap
-            // Arc length = 2*PI*r / n, must be > minArcLength
+            // Ensure radius is large enough so neighbours in the ring keep the distance (and
+            // the arc length 2*PI*r / n is > minArcLength, as before)
             $nodesInRing = count($nodeIds);
             $requiredRadius = ($nodesInRing * $minArcLength) / (2 * M_PI);
+            if ($nodesInRing > 1) {
+                $requiredRadius = max($requiredRadius, $minDistance / (2 * sin(M_PI / $nodesInRing)));
+            }
             $radius = max($radius, $requiredRadius);
+            $previousRadius = $radius;
 
             $angleStep = (2 * M_PI) / $nodesInRing;
             $startAngle = -M_PI / 2; // Start at top
@@ -999,6 +1032,46 @@ class LayoutService
                 break;
             }
         }
+
+        // The pushes above stop after $maxIterations passes: with tens of nodes of the sizes the API
+        // allows (up to 800 x 600) pairs were left closer than the gap (INVEST 2026-12-02,
+        // LayoutPropertyTest). What they leave is separated for sure.
+        if ($hasOverlap) {
+            $this->separateBySweep($nodePositions, $minGap);
+        }
+    }
+
+    /**
+     * enforceMinimumGap()'s last resort: in order of x, each node is moved right past every node
+     * before it that it is still too close to on both axes. A node placed is never moved again, and
+     * a node only moves right past one it was too close to, so it ends at least $minGap from every
+     * node before it on one axis, and the sweep ends (at most one move per earlier node).
+     *
+     * @param array<string, SizedPosition> $nodePositions
+     */
+    protected function separateBySweep(array &$nodePositions, float $minGap): void
+    {
+        $order = array_keys($nodePositions);
+        usort($order, fn (string $a, string $b): int => [$nodePositions[$a]['x'], $a] <=> [$nodePositions[$b]['x'], $b]);
+
+        $placed = [];
+        foreach ($order as $id) {
+            $p = $nodePositions[$id];
+            do {
+                $moved = false;
+                foreach ($placed as $other) {
+                    $q = $nodePositions[$other];
+                    $gapX = max($p['x'] - ($q['x'] + $q['width']), $q['x'] - ($p['x'] + $p['width']));
+                    $gapY = max($p['y'] - ($q['y'] + $q['height']), $q['y'] - ($p['y'] + $p['height']));
+                    if ($gapX < $minGap && $gapY < $minGap) {
+                        $p['x'] = $q['x'] + $q['width'] + $minGap + 1; // + 1 as the pushes above
+                        $moved = true;
+                    }
+                }
+            } while ($moved);
+            $nodePositions[$id] = $p;
+            $placed[] = $id;
+        }
     }
 
     /**
@@ -1070,6 +1143,77 @@ class LayoutService
     public function optionNames(): array
     {
         return array_keys($this->defaults);
+    }
+
+    /**
+     * The range each option takes: a node no larger than the API lets one be (updateNode:
+     * width 50-800, height 30-600), and padding and spacing that keep every layout's positions
+     * finite and inside investigation_nodes.x / y (decimal(10,2)) for any canvas of a few
+     * thousand nodes. min_gap and the canvas size are taken but no layout reads them.
+     *
+     * @var array<string, array{int, int}>
+     */
+    private const OPTION_RANGES = [
+        'padding' => [0, 10000],
+        'node_width' => [50, 800],
+        'node_height' => [30, 600],
+        'spacing' => [0, 2000],
+        'min_gap' => [0, 1000],
+        'canvas_width' => [100, 100000],
+        'canvas_height' => [100, 100000],
+    ];
+
+    /**
+     * The validation rules of calculateLayout()'s options, as applyLayout() checks the request's
+     * (each optional). Any number was taken: "1e400" is numeric and became INF (positions that
+     * JSON cannot encode, a 500), and a large one gave positions past decimal(10,2), a database
+     * error on MySQL (a 500; INVEST 2026-12-02).
+     *
+     * @return array<string, string>
+     */
+    public function optionRules(): array
+    {
+        $rules = [];
+        foreach ($this->optionNames() as $name) {
+            [$min, $max] = self::OPTION_RANGES[$name] ?? [0, 0];
+            $rules[$name] = "nullable|numeric|between:{$min},{$max}";
+        }
+
+        return $rules;
+    }
+
+    /**
+     * The most nodes a layout takes in one request, for the layouts whose cost needs a bound
+     * (FIXUP-6, 2026-12-02; INVEST's "Not proved": a 1000-node canvas took minutes of a worker,
+     * which any user who may update an investigation could ask for again and again).
+     *
+     * Force-directed is quadratic per pass: every pair repels in each of its passes (until its
+     * temperature falls below 0.5: about 100 to 160 passes), then enforceMinimumGap() checks every
+     * pair in each of up to 100 passes, and separateBySweep() may move a node past each one before
+     * it. Measured on this machine (2026-12-02, the layout alone, one connected canvas, under the
+     * load of other test runs; verification/coverage/investigations.md INVS-09): 100 nodes 0.15-0.25
+     * s, 150 nodes 0.3-0.6 s, 200 nodes 0.65-1.2 s, 300 nodes 2.1-3.7 s (each pair costs every pass:
+     * 1000 nodes would be about ten times 300's). The cap is 200: about a second at worst, and a
+     * canvas of 200 records is past what a force layout keeps readable. Unconnected nodes cost
+     * almost nothing (300 of them: 6 ms), but the cap counts every node of the canvas.
+     *
+     * The other layouts take no cap: one pass over the nodes and connections (grid, timeline and
+     * freeform 0.1 s for 50,000 nodes; hierarchical and radial, once their walks were made
+     * linear, FIXUP-6: see calculateHierarchicalLayout()).
+     *
+     * @var array<string, int>
+     */
+    public const MAX_NODES = [
+        Investigation::LAYOUT_FORCE => 200,
+    ];
+
+    /**
+     * The most nodes $layoutType takes in one request (MAX_NODES), or null when it takes any
+     * number. applyLayout() refuses a canvas past it (422).
+     */
+    public function maxNodes(string $layoutType): ?int
+    {
+        return self::MAX_NODES[$layoutType] ?? null;
     }
 
     /**
