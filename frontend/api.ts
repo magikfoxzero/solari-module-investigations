@@ -189,14 +189,18 @@ export const updateCanvasState = async (id: string, canvasState: CanvasState): P
 // Node Management (5 endpoints)
 // ============================================
 
-// Add a node to the canvas
-export const addNode = async (investigationId: string, data: InvestigationNodeCreateInput): Promise<InvestigationNode> => {
-  const response = await apiClient.post<ApiResponse<{ node: InvestigationNode; message: string }>>(
+// Add a node to the canvas. `restored`: the entity's node had been removed and came back; its
+// restore may have brought back connections too, which the answer does not carry (D-14).
+export const addNode = async (
+  investigationId: string,
+  data: InvestigationNodeCreateInput
+): Promise<{ node: InvestigationNode; restored: boolean }> => {
+  const response = await apiClient.post<ApiResponse<{ node: InvestigationNode; restored?: boolean; message: string }>>(
     `/investigations/${investigationId}/nodes`,
     data
   );
   const result = unwrapResponse(response);
-  return result.node;
+  return { node: result.node, restored: result.restored === true };
 };
 
 // Update a node

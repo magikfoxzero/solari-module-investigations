@@ -5,6 +5,7 @@ import { useInvestigationsStore } from '@/modules/investigations/store';
 import { getPartitionId } from '@/api/client';
 import { getWebSocketToken } from '@/api/websocket.api';
 import { keepWebSocketTokenFresh } from '@/services/wsTokenSync';
+import { reverbEndpoint } from '@/services/reverbEndpoint';
 import { useAuthStore } from '@/store/authStore';
 import { toast } from '@/store/toastStore';
 import type {
@@ -95,10 +96,6 @@ export const useInvestigationsWebSocket = (investigationId: string | null) => {
   const tokenRefreshIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   // Fresh WS token right after a JWT refresh / re-issue, one retry on a 401/403 channel auth
   const stopWsTokenSyncRef = useRef<(() => void) | null>(null);
-
-  // Determine if we're in production (enforce WSS)
-  const isProduction = import.meta.env.MODE === 'production' ||
-    import.meta.env.VITE_REVERB_SCHEME === 'https';
 
   // Track connection state
   const [connectionState, setConnectionState] = useState<ConnectionState>('disconnected');
@@ -268,11 +265,9 @@ export const useInvestigationsWebSocket = (investigationId: string | null) => {
       echoRef.current = new Echo({
         broadcaster: 'reverb',
         key: import.meta.env.VITE_REVERB_APP_KEY || 'app-key',
-        wsHost: import.meta.env.VITE_REVERB_HOST || window.location.hostname,
-        wsPort: import.meta.env.VITE_REVERB_PORT || 8080,
-        wssPort: import.meta.env.VITE_REVERB_PORT || 443,
-        forceTLS: isProduction,
-        // Use 'ws' transport - forceTLS ensures it uses WSS on wssPort
+        // wsHost, wsPort, wssPort, forceTLS: the VITE_REVERB_* settings, or the page's own origin
+        // when they are blank (one build serves http and https)
+        ...reverbEndpoint(),
         enabledTransports: ['ws', 'wss'],
         authEndpoint: `${import.meta.env.VITE_API_BASE_URL || '/api'}/broadcasting/auth`,
         auth: {
@@ -339,7 +334,7 @@ export const useInvestigationsWebSocket = (investigationId: string | null) => {
     } finally {
       isInitializingRef.current = false;
     }
-  }, [handleReconnection, isProduction]);
+  }, [handleReconnection]);
 
   // Subscribe to investigation canvas channel
   const subscribe = useCallback(

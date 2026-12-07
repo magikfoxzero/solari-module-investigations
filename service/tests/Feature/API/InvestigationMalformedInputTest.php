@@ -203,18 +203,24 @@ class InvestigationMalformedInputTest extends TestCase
         $this->assertSame([0], array_column($response->json('result.skipped'), 'index'));
     }
 
-    public function test_node_positions_skip_an_entry_whose_node_id_is_not_text(): void
+    /**
+     * Not a 500 (the "Array to string conversion" of the (string) cast). Since D-15 (2026-12-06)
+     * the entry is refused with the batch (422 naming it, nothing moved) instead of skipped:
+     * InvestigationCanvasBoundsTest::test_the_positions_batch_refuses_a_malformed_entry.
+     */
+    public function test_node_positions_refuse_an_entry_whose_node_id_is_not_text(): void
     {
         $node = $this->eventNode();
+        $before = [$node->fresh()->x, $node->fresh()->y];
 
         $response = $this->api()->putJson($this->url('/nodes/positions'), ['positions' => [
             ['node_id' => [$node->record_id], 'x' => 1, 'y' => 2],
             ['node_id' => $node->record_id, 'x' => 300, 'y' => 400],
         ]]);
 
-        $this->assertSame(200, $response->status(), $response->getContent());
-        $this->assertSame(1, $response->json('result.updated_count'));
-        $this->assertEquals([300, 400], [$node->fresh()->x, $node->fresh()->y]);
+        $this->assertSame(422, $response->status(), $response->getContent());
+        $response->assertJsonValidationErrors(['positions.0.node_id']);
+        $this->assertEquals($before, [$node->fresh()->x, $node->fresh()->y]);
     }
 
     public function test_timeline_dates_that_are_not_dates_are_refused(): void

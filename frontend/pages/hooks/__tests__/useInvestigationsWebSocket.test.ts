@@ -10,7 +10,7 @@
  *  - own-event filter: the backend sends `user.record_id`, not `user_id`.
  *  - `.channel.access.revoked` (and a refused re-subscription): leave the canvas + refetch.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, waitFor, act } from '@testing-library/react';
 
 type Handler = (data: unknown, metadata?: unknown) => void;
@@ -97,6 +97,7 @@ vi.mock('@/modules/investigations/store', () => ({
 
 import { useInvestigationsWebSocket } from '../useInvestigationsWebSocket';
 import { defined } from '@/test/defined';
+import { pageAt } from '@/test/pageAt';
 
 const { handlers, privateHandlers, whispers, errorHandlers, store } = mocks;
 
@@ -242,5 +243,35 @@ describe('useInvestigationsWebSocket', () => {
       process.off('unhandledRejection', unhandled);
       consoleError.mockRestore();
     }
+  });
+});
+
+// One SPA build serves the local gateway over http (:8088) and https (:8443): with VITE_REVERB_*
+// blank the socket goes to the page's own origin (frontend/src/services/reverbEndpoint.ts), which
+// the CSP's connect-src 'self' allows. Before, it went to port 8080 (443 with TLS), without TLS
+// unless VITE_REVERB_SCHEME said https.
+describe('useInvestigationsWebSocket: where it dials Reverb', () => {
+  let restorePage: (() => void) | null = null;
+  afterEach(() => {
+    restorePage?.();
+    restorePage = null;
+    vi.unstubAllEnvs();
+  });
+
+  it.each([
+    ['https://localhost:8443/apps/investigations', { wsHost: 'localhost', wsPort: 8443, wssPort: 8443, forceTLS: true }],
+    ['http://127.0.0.1:8088/apps/investigations', { wsHost: '127.0.0.1', wsPort: 8088, wssPort: 8088, forceTLS: false }],
+  ])('follows the page at %s when VITE_REVERB_* are blank', async (url, want) => {
+    vi.stubEnv('VITE_REVERB_HOST', '');
+    vi.stubEnv('VITE_REVERB_PORT', '');
+    vi.stubEnv('VITE_REVERB_SCHEME', '');
+    vi.stubEnv('VITE_REVERB_APP_KEY', 'test-app-key'); // keeps frontend/.env's value out of failure output
+    restorePage = pageAt(url);
+    mocks.EchoMock.mockClear();
+
+    await mountOn();
+
+    expect(mocks.EchoMock).toHaveBeenCalledTimes(1);
+    expect(mocks.EchoMock).toHaveBeenCalledWith(expect.objectContaining(want));
   });
 });

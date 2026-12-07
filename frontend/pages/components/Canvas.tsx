@@ -266,9 +266,11 @@ export function Canvas({ containerRef: _containerRef }: CanvasProps) {
     return nodes.filter((node) => {
       if (!node || !node.record_id || !node.entity_type) return false;
 
-      // Node dimensions (approximate - nodes are typically 180x80)
-      const nodeWidth = 200;
-      const nodeHeight = 100;
+      // The node's own box, as InvestigationNode draws it: its stored size (INVS-03), 200 x 80
+      // when that is not a number. A fixed 200 x 100 box culled a larger node whose top-left
+      // corner was past the buffer although part of it was in view (D-13).
+      const nodeWidth = Number.isFinite(node.width) ? node.width : 200;
+      const nodeHeight = Number.isFinite(node.height) ? node.height : 80;
 
       // Check if node overlaps with visible area
       const nodeRight = node.x + nodeWidth;

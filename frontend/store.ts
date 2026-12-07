@@ -763,15 +763,29 @@ export const useInvestigationsStore = create<InvestigationsState>((set, get) => 
     const { currentInvestigation } = get();
     if (!currentInvestigation) throw new Error('No investigation selected');
 
+    let added: Awaited<ReturnType<typeof investigationsApi.addNode>>;
     try {
-      const node = await investigationsApi.addNode(currentInvestigation.record_id, data);
-      set((state) => ({ nodes: [...state.nodes, node] }));
-      return node;
+      added = await investigationsApi.addNode(currentInvestigation.record_id, data);
     } catch (err) {
       const message = getErrorMessage(err, 'Failed to add node');
       set({ error: message });
       throw err; // Rethrow so caller can handle (e.g., show specific error to user)
     }
+    const { node, restored } = added;
+    set((state) => ({
+      nodes: [...state.nodes.filter((n) => n.record_id !== node.record_id), node],
+    }));
+    // A restored node may bring back connections (the server's deletion ledger), which the answer
+    // does not carry: they showed only on the next refetch (D-14). Refetch the graph, as a
+    // collaborator's canvas does on node.added; the node is on the canvas already if that fails.
+    if (restored) {
+      try {
+        await get().refreshGraphData();
+      } catch {
+        // refreshGraphData logs; the next refetch shows the connections
+      }
+    }
+    return node;
   },
 
   updateNode: async (nodeId, data) => {

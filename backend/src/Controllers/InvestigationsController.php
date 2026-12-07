@@ -609,8 +609,12 @@ class InvestigationsController extends BaseController
                 $nodeData = $restoredNode->toArray();
                 $nodeData['display_label'] = $restoredNode->display_label;
 
+                // restored: the restore may have brought back connections too, which this answer
+                // does not carry; the SPA refetches the graph on it (getGraph masks each connection
+                // for the viewer), as a collaborator's canvas does on node.added (D-14, 2026-12-06)
                 return $this->successResponse([
                     'node' => $nodeData,
+                    'restored' => true,
                     'message' => 'Node restored successfully',
                 ], 201);
             }
@@ -631,6 +635,7 @@ class InvestigationsController extends BaseController
 
             return $this->successResponse([
                 'node' => $nodeData,
+                'restored' => false,
                 'message' => 'Node added successfully',
             ], 201);
         } catch (\Illuminate\Validation\ValidationException $e) {
@@ -941,15 +946,39 @@ class InvestigationsController extends BaseController
                 return $this->errorResponse('Too many positions in batch (max 500)', 400);
             }
 
-            // Validate each position entry
+            // Validate each position entry. A malformed one - not an object, a node id that is not
+            // text, an x or y that is not a number, a z_index that is neither a number nor null - is
+            // refused, the whole batch with it (D-15, 2026-12-06; 422 naming every bad entry and
+            // field, nothing moved), as one off the canvas is (W4-20) and as the drawings batch
+            // refuses a point off the canvas (INVEST-2). Such an entry was skipped silently, so the
+            // client was told the batch was saved while that node stayed where it was. (They were
+            // skipped, not cast, because a node id that is not text was "Array to string
+            // conversion", a 500 for the whole batch, and a coordinate that is not a number moved
+            // the node to 0, or to 1 for an array.) The SPA sends none: it clamps every move to a
+            // finite number on the canvas (store.ts updateNodePosition).
             $limit = InvestigationNode::POSITION_LIMIT;
             $validatedPositions = [];
+            $errors = [];
             foreach ($positions as $index => $pos) {
-                // Skip invalid entries: a node id that is not text ("Array to string conversion"
-                // in the (string) cast, a 500 for the whole batch) or a coordinate that is not a
-                // number (the (float) cast moved the node to 0, or to 1 for an array)
-                if (! is_array($pos) || ! isset($pos['node_id'], $pos['x'], $pos['y'])
-                    || ! is_string($pos['node_id']) || ! is_numeric($pos['x']) || ! is_numeric($pos['y'])) {
+                if (! is_array($pos)) {
+                    $errors["positions.{$index}"] = ['A position must be an object with a node_id, an x and a y.'];
+                    continue;
+                }
+                $malformed = [];
+                if (! isset($pos['node_id']) || ! is_string($pos['node_id'])) {
+                    $malformed["positions.{$index}.node_id"] = ['The node_id of a position must be text.'];
+                }
+                foreach (['x', 'y'] as $axis) {
+                    if (! isset($pos[$axis]) || ! is_numeric($pos[$axis])) {
+                        $malformed["positions.{$index}.{$axis}"] = ["The {$axis} of a position must be a number."];
+                    }
+                }
+                if (isset($pos['z_index']) && ! is_numeric($pos['z_index'])) {
+                    $malformed["positions.{$index}.z_index"] = ['The z_index of a position must be a number.'];
+                }
+                if ($malformed !== [] || ! isset($pos['node_id'], $pos['x'], $pos['y'])
+                    || ! is_numeric($pos['x']) || ! is_numeric($pos['y'])) {
+                    $errors += $malformed;
                     continue;
                 }
 
@@ -962,9 +991,8 @@ class InvestigationsController extends BaseController
                 // moved): it was skipped silently, so the client was told the batch was saved while
                 // that node stayed where it was. (negated: "1e400" is numeric and INF)
                 if (! (abs($x) <= $limit && abs($y) <= $limit)) {
-                    return $this->errorResponse('Validation failed', 422, ['errors' => [
-                        "positions.{$index}" => ["The x and y of a node must be between -{$limit} and {$limit}."],
-                    ]]);
+                    $errors["positions.{$index}"] = ["The x and y of a node must be between -{$limit} and {$limit}."];
+                    continue;
                 }
 
                 if ($zIndex !== null && ($zIndex < 0 || $zIndex > 10000)) {
@@ -977,6 +1005,9 @@ class InvestigationsController extends BaseController
                     'y' => $y,
                     'z_index' => $zIndex,
                 ];
+            }
+            if ($errors !== []) {
+                return $this->errorResponse('Validation failed', 422, ['errors' => $errors]);
             }
 
             $movedNodes = [];

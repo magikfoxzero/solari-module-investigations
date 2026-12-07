@@ -202,6 +202,92 @@ class InvestigationCanvasBoundsTest extends TestCase
     }
 
     /**
+     * A malformed entry of the positions batch, beside a good one: the entry (as JSON) and the
+     * errors' keys it gives.
+     *
+     * @return array<string, array{mixed, list<string>}>
+     */
+    public static function malformedPositions(): array
+    {
+        return [
+            'not an object' => ['node-b', ['positions.1']],
+            'a list' => [['node-b', 1, 2], ['positions.1.node_id', 'positions.1.x', 'positions.1.y']],
+            'no node_id' => [['x' => 1, 'y' => 2], ['positions.1.node_id']],
+            'a node_id that is not text' => [['node_id' => ['B'], 'x' => 1, 'y' => 2], ['positions.1.node_id']],
+            'a numeric node_id' => [['node_id' => 7, 'x' => 1, 'y' => 2], ['positions.1.node_id']],
+            'no x' => [['node_id' => 'B', 'y' => 2], ['positions.1.x']],
+            'an x that is text' => [['node_id' => 'B', 'x' => 'left', 'y' => 2], ['positions.1.x']],
+            'a y that is a list' => [['node_id' => 'B', 'x' => 1, 'y' => [2]], ['positions.1.y']],
+            'a null y' => [['node_id' => 'B', 'x' => 1, 'y' => null], ['positions.1.y']],
+            'a boolean x' => [['node_id' => 'B', 'x' => true, 'y' => 2], ['positions.1.x']],
+            'a z_index that is text' => [['node_id' => 'B', 'x' => 1, 'y' => 2, 'z_index' => 'top'], ['positions.1.z_index']],
+            'nothing right' => [['node_id' => null, 'x' => 'a', 'y' => 'b', 'z_index' => []], ['positions.1.node_id', 'positions.1.x', 'positions.1.y', 'positions.1.z_index']],
+        ];
+    }
+
+    /**
+     * D-15 (2026-12-06): a malformed entry of the positions batch is refused, the whole batch with
+     * it - 422 naming the entry and each bad field, nothing moved - as one off the canvas is. Such
+     * an entry was skipped silently: 200, the client told the batch was saved while that node
+     * stayed where it was.
+     *
+     * @param  list<string>  $keys
+     */
+    #[\PHPUnit\Framework\Attributes\Test]
+    #[\PHPUnit\Framework\Attributes\DataProvider('malformedPositions')]
+    public function test_the_positions_batch_refuses_a_malformed_entry(mixed $entry, array $keys): void
+    {
+        [$a, $b] = $this->nodes(2, 200.0, 100.0);
+        $before = $this->stored();
+        if (is_array($entry) && ($entry['node_id'] ?? null) === 'B') {
+            $entry['node_id'] = $b->record_id;
+        }
+
+        $response = $this->as()->putJson($this->url('/nodes/positions'), ['positions' => [
+            ['node_id' => $a->record_id, 'x' => 500, 'y' => 600],
+            $entry,
+        ]]);
+
+        $response->assertStatus(422)->assertJsonPath('value', false);
+        $errors = $response->json('result.errors') ?? $response->json('errors');
+        $this->assertIsArray($errors, (string) $response->getContent());
+        $named = array_keys($errors);
+        sort($named);
+        $this->assertSame($keys, $named, 'the errors name the bad entry and each bad field, and nothing else');
+        $this->assertSame($before, $this->stored(), 'nothing in the batch moved');
+    }
+
+    /** Every bad entry is named, an off-canvas one too; the good ones move only in a good batch. */
+    #[\PHPUnit\Framework\Attributes\Test]
+    public function test_the_positions_batch_names_every_bad_entry(): void
+    {
+        [$a, $b, $c] = $this->nodes(3, 200.0, 100.0);
+        $before = $this->stored();
+
+        $response = $this->as()->putJson($this->url('/nodes/positions'), ['positions' => [
+            ['node_id' => $a->record_id, 'x' => 'x', 'y' => 1],
+            ['node_id' => $b->record_id, 'x' => 10, 'y' => 20],
+            ['node_id' => $c->record_id, 'x' => 100000.5, 'y' => 0],
+            'junk',
+        ]]);
+
+        $response->assertStatus(422);
+        $errors = $response->json('result.errors') ?? $response->json('errors');
+        $this->assertIsArray($errors);
+        $named = array_keys($errors);
+        sort($named);
+        $this->assertSame(['positions.0.x', 'positions.2', 'positions.3'], $named);
+        $this->assertSame($before, $this->stored(), 'nothing moved, the good entry neither');
+
+        $this->as()->putJson($this->url('/nodes/positions'), ['positions' => [
+            ['node_id' => $a->record_id, 'x' => '15.5', 'y' => -3, 'z_index' => null],
+            ['node_id' => $b->record_id, 'x' => 10, 'y' => 20, 'z_index' => 4],
+        ]])->assertStatus(200)->assertJsonPath('result.updated_count', 2);
+        $this->assertEquals([15.5, -3.0], $this->stored()[$a->record_id]);
+        $this->assertEquals([10.0, 20.0], $this->stored()[$b->record_id]);
+    }
+
+    /**
      * Bulk add clamped a position off the canvas to the edge silently (the node landed elsewhere
      * than asked); now the batch is a 422 naming the entity, nothing created. The edges are taken
      * as sent.

@@ -390,7 +390,7 @@ describe('investigationsStore', () => {
     it('should add node to canvas', async () => {
       const mockNode = makeNode();
       useInvestigationsStore.setState({ currentInvestigation: makeInvestigation() });
-      vi.mocked(investigationsApi.addNode).mockResolvedValue(mockNode);
+      vi.mocked(investigationsApi.addNode).mockResolvedValue({ node: mockNode, restored: false });
 
       const { addNode } = useInvestigationsStore.getState();
       const result = await addNode({
@@ -404,6 +404,46 @@ describe('investigationsStore', () => {
 
       expect(result).toEqual(mockNode);
       expect(useInvestigationsStore.getState().nodes).toContainEqual(mockNode);
+      // a new node brings nothing else: no refetch
+      expect(investigationsApi.getGraph).not.toHaveBeenCalled();
+    });
+
+    // D-14: restoring a removed node brings back the connections its removal took (the server's
+    // deletion ledger, INVS-13), which the answer does not carry: the restorer's canvas showed
+    // them only on its next refetch. It refetches the graph now.
+    it('shows the connections a restored node brings back', async () => {
+      const restored = makeNode({ record_id: 'node-1' });
+      const other = makeNode({ record_id: 'node-2', entity_id: 'person-2' });
+      const connection = makeConnection({ record_id: 'conn-back', from_node_id: 'node-1', to_node_id: 'node-2' });
+      useInvestigationsStore.setState({ currentInvestigation: makeInvestigation(), nodes: [other], connections: [] });
+      vi.mocked(investigationsApi.addNode).mockResolvedValue({ node: restored, restored: true });
+      vi.mocked(investigationsApi.getGraph).mockResolvedValue(
+        makeGraph({ nodes: [other, restored], connections: [connection] }),
+      );
+
+      const result = await useInvestigationsStore.getState().addNode({ entity_type: 'person', entity_id: 'person-1' });
+
+      expect(result).toEqual(restored);
+      expect(investigationsApi.getGraph).toHaveBeenCalledTimes(1);
+      const state = useInvestigationsStore.getState();
+      expect(state.connections).toEqual([connection]);
+      expect(state.nodes.map((n) => n.record_id).sort()).toEqual(['node-1', 'node-2']);
+    });
+
+    it('keeps a restored node on the canvas when the refetch fails', async () => {
+      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const restored = makeNode({ record_id: 'node-1' });
+      useInvestigationsStore.setState({ currentInvestigation: makeInvestigation(), nodes: [], connections: [] });
+      vi.mocked(investigationsApi.addNode).mockResolvedValue({ node: restored, restored: true });
+      vi.mocked(investigationsApi.getGraph).mockRejectedValue(new Error('Refresh failed'));
+
+      await expect(
+        useInvestigationsStore.getState().addNode({ entity_type: 'person', entity_id: 'person-1' }),
+      ).resolves.toEqual(restored);
+
+      expect(useInvestigationsStore.getState().nodes).toEqual([restored]);
+      expect(useInvestigationsStore.getState().error).toBeNull();
+      consoleError.mockRestore();
     });
 
     it('should throw error when no investigation is loaded', async () => {

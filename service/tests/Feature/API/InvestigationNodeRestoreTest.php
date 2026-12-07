@@ -157,4 +157,27 @@ class InvestigationNodeRestoreTest extends TestCase
             $this->assertSame(['deleted' => false, 'deleted_by' => null], $this->state($link), "round {$round}: back with the node");
         }
     }
+
+    /**
+     * D-14 (2026-12-06): the answer says whether the node was restored, so the restorer's canvas
+     * (the SPA's store) refetches the graph and shows the connections the restore brought back;
+     * it appended the node alone, and they showed only on its next refetch. A new node: false.
+     */
+    #[\PHPUnit\Framework\Attributes\Test]
+    public function test_the_answer_says_whether_the_node_was_restored(): void
+    {
+        $a = $this->node('Alpha', 0);
+        $this->connect($a, $this->node('Beta', 300));
+        $this->as()->deleteJson($this->url("/nodes/{$a->record_id}"))->assertStatus(200);
+
+        $this->as()->postJson($this->url('/nodes'), ['entity_type' => 'event', 'entity_id' => $a->entity_id])
+            ->assertStatus(201)->assertJsonPath('result.restored', true)->assertJsonPath('result.node.record_id', $a->record_id);
+
+        $event = Event::create([
+            'title' => 'Gamma', 'description' => 'Gamma', 'start_date' => '2026-03-14', 'end_date' => '2026-03-14',
+            'partition_id' => $this->partition->record_id, 'created_by' => $this->owner->record_id, 'is_public' => false,
+        ]);
+        $this->as()->postJson($this->url('/nodes'), ['entity_type' => 'event', 'entity_id' => $event->record_id])
+            ->assertStatus(201)->assertJsonPath('result.restored', false);
+    }
 }
