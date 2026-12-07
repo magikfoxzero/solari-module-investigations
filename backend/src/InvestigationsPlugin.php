@@ -5,6 +5,7 @@ namespace NewSolari\Investigations;
 use NewSolari\Core\Contracts\IdentityUserContract;
 use NewSolari\Investigations\Models\Investigation;
 use NewSolari\Investigations\Models\InvestigationConnection;
+use NewSolari\Investigations\Models\InvestigationNode;
 use NewSolari\Core\Plugin\MetaAppBase;
 use NewSolari\Core\Support\ArrayShape;
 use NewSolari\Core\Support\DataOrigin;
@@ -412,9 +413,9 @@ class InvestigationsPlugin extends MetaAppBase
             'entity_id' => 'required|string|max:36',
             // the canvas's positions, as updateNode() / updateNodePositions() / bulk take them: any
             // number was taken on create (and restore), and one past decimal(10,2) was a database
-            // error on MySQL (a 500; INVEST 2026-12-02)
-            'x' => 'nullable|numeric|between:-100000,100000',
-            'y' => 'nullable|numeric|between:-100000,100000',
+            // error on MySQL (a 500; INVEST 2026-12-02). The canvas: InvestigationNode::POSITION_LIMIT.
+            'x' => 'nullable|'.InvestigationNode::POSITION_RULE,
+            'y' => 'nullable|'.InvestigationNode::POSITION_RULE,
             'width' => 'nullable|numeric|min:50|max:800',
             'height' => 'nullable|numeric|min:30|max:600',
             'z_index' => 'nullable|integer',
@@ -515,6 +516,29 @@ class InvestigationsPlugin extends MetaAppBase
         return self::validatedFields($validator);
     }
 
+    /** The canvas state's zoom range (the SPA clamps to the same: store.ts setZoom()). */
+    public const MIN_ZOOM = 0.1;
+
+    public const MAX_ZOOM = 4;
+
+    /** The largest side a node has (updateNode: width up to 800, height up to 600). */
+    public const MAX_NODE_SIDE = 800;
+
+    /** The widest and tallest view the pan has to cover, in screen (CSS) pixels: past any screen. */
+    public const VIEW_MARGIN = 10000;
+
+    /**
+     * The saved pan (panX / panY) the canvas state takes: every pan the SPA can reach (owner's
+     * answer, 2026-12-06; INVEST-2; verification/coverage/investigations.md INVS-15). The SPA draws
+     * canvas point c at screen point p + c * z (pan p, zoom z). A pan that shows anything of the
+     * canvas puts some content point c - a node's position within +-POSITION_LIMIT plus its size,
+     * at most MAX_NODE_SIDE - at some screen point s within a view of at most VIEW_MARGIN pixels:
+     * p = s - c * z, so |p| <= MAX_ZOOM * (POSITION_LIMIT + MAX_NODE_SIDE) + VIEW_MARGIN = 413,200.
+     * The SPA clamps its pan to the same (CANVAS_PAN_LIMIT). It was +-100000: a view of a node near
+     * the edge at zoom 4 (pan about -400000) could not be saved.
+     */
+    public const PAN_LIMIT = self::MAX_ZOOM * (InvestigationNode::POSITION_LIMIT + self::MAX_NODE_SIDE) + self::VIEW_MARGIN;
+
     /**
      * Get canvas state validation rules.
      *
@@ -522,10 +546,12 @@ class InvestigationsPlugin extends MetaAppBase
      */
     public function getCanvasStateValidationRules(): array
     {
+        $pan = 'nullable|numeric|between:-'.self::PAN_LIMIT.','.self::PAN_LIMIT;
+
         return [
-            'zoom' => 'nullable|numeric|min:0.1|max:4',
-            'panX' => 'nullable|numeric|between:-100000,100000',
-            'panY' => 'nullable|numeric|between:-100000,100000',
+            'zoom' => 'nullable|numeric|min:'.self::MIN_ZOOM.'|max:'.self::MAX_ZOOM,
+            'panX' => $pan,
+            'panY' => $pan,
             'layoutType' => 'nullable|string|in:freeform,grid,timeline,hierarchical,radial,force-directed',
         ];
     }

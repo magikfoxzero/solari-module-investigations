@@ -173,11 +173,13 @@ export const getInvestigationStats = async (): Promise<InvestigationStatistics> 
 // Canvas State (1 endpoint)
 // ============================================
 
-// Update canvas state (zoom, pan, layout)
+// Update canvas state (zoom, pan, layout). The API takes zoom / panX / panY / layoutType as the
+// body's own fields; this sent them inside `canvas_state`, a field the route does not read, so
+// every save answered 200 and stored nothing (INVEST-2, 2026-12-06)
 export const updateCanvasState = async (id: string, canvasState: CanvasState): Promise<CanvasState> => {
   const response = await apiClient.put<ApiResponse<{ canvas_state: CanvasState; message: string }>>(
     `/investigations/${id}/canvas`,
-    { canvas_state: canvasState }
+    canvasState
   );
   const result = unwrapResponse(response);
   return result.canvas_state;
@@ -368,27 +370,26 @@ export const getTimeline = async (
   return unwrapResponse(response);
 };
 
-// Get graph data (nodes, connections, drawings, bounds)
+// Get graph data (nodes, connections, drawings, bounds). GET /graph answers them as its result
+// itself (InvestigationsController::getGraph()); this read `result.graph`, which is never there, so
+// every refetch (loadGraph, and refreshGraphData on a collaborator's node / connection event) failed
+// on undefined and the canvas never showed other people's changes (INVEST-2, 2026-12-06)
 export const getGraph = async (investigationId: string): Promise<GraphData> => {
-  const response = await apiClient.get<ApiResponse<{ graph: GraphData }>>(
+  const response = await apiClient.get<ApiResponse<GraphData>>(
     `/investigations/${investigationId}/graph`
   );
-  const result = unwrapResponse(response);
-  return result.graph;
+  return unwrapResponse(response);
 };
 
-// Apply auto-layout
+// Apply auto-layout. The API's options are padding and spacing (each node keeps its stored size);
+// node_spacing and animation, offered here, were read by nothing and went (W4-20).
 export const applyLayout = async (
   investigationId: string,
-  layoutType: InvestigationLayout,
-  options?: {
-    node_spacing?: number;
-    animation?: boolean;
-  }
+  layoutType: InvestigationLayout
 ): Promise<LayoutResult> => {
   const response = await apiClient.post<ApiResponse<{ layout: LayoutResult; message: string }>>(
     `/investigations/${investigationId}/layout`,
-    { layout_type: layoutType, ...options }
+    { layout_type: layoutType }
   );
   const result = unwrapResponse(response);
   return result.layout;

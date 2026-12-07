@@ -130,6 +130,38 @@ class InvestigationsController extends BaseController
     }
 
     /**
+     * The request's canvas_state (create, update) held to PUT /{id}/canvas's rules
+     * (InvestigationsPlugin::getCanvasStateValidationRules(): zoom 0.1..4, panX / panY within
+     * +-PAN_LIMIT, layoutType a layout), a ValidationException naming canvas_state.<key> (a 422,
+     * nothing stored); keys those rules do not know are dropped, as that route drops them. The two
+     * routes took any array ('nullable|array'), so the canvas route's rules could be gone round
+     * (INVEST-2 round 3, 2026-12-06; INVS-15). The plugin's container rules stay 'nullable|array':
+     * nested rules there would reach core's update, which revalidates the stored values field by
+     * field.
+     *
+     * @param  array<string, mixed>  $data  the request's validated fields
+     * @return array<string, mixed>
+     */
+    private function withCanvasState(array $data): array
+    {
+        if (! isset($data['canvas_state']) || ! is_array($data['canvas_state'])) {
+            return $data; // none sent, or null ('nullable|array' let nothing else through)
+        }
+        $rules = [];
+        foreach ($this->getPlugin()->getCanvasStateValidationRules() as $key => $rule) {
+            $rules["canvas_state.{$key}"] = $rule;
+        }
+        $validator = Validator::make(['canvas_state' => $data['canvas_state']], $rules);
+        if ($validator->fails()) {
+            throw new \Illuminate\Validation\ValidationException($validator);
+        }
+        $validated = self::validatedFields($validator);
+        $data['canvas_state'] = isset($validated['canvas_state']) && is_array($validated['canvas_state']) ? $validated['canvas_state'] : [];
+
+        return $data;
+    }
+
+    /**
      * The case number's rules plus: unique among the partition's investigations (deleted ones too,
      * as the index counts them), $ignore aside. A duplicate was the insert's unique-index violation,
      * a 500; the index was instance-wide, so another partition's case number refused this one
@@ -174,7 +206,7 @@ class InvestigationsController extends BaseController
                 return $this->errorResponse('Validation failed', 422, ['errors' => $validator->errors()]);
             }
 
-            $data = self::validatedFields($validator);
+            $data = $this->withCanvasState(self::validatedFields($validator));
             $data['partition_id'] = $user->getPartitionId();
             $data['created_by'] = $user->getRecordId();
 
@@ -256,7 +288,7 @@ class InvestigationsController extends BaseController
                 return $this->errorResponse('Validation failed', 422, ['errors' => $validator->errors()]);
             }
 
-            $data = self::validatedFields($validator);
+            $data = $this->withCanvasState(self::validatedFields($validator));
             $data['updated_by'] = $user->getRecordId();
 
             $plugin->updateContainerItem($investigation, $data, $user);
@@ -552,14 +584,19 @@ class InvestigationsController extends BaseController
                 if ($placement->fails()) {
                     return $this->errorResponse('Validation failed', 422, ['errors' => $placement->errors()]);
                 }
-                $existingNode->update([
+                // restore() (deleted false, deleted_by cleared, the placement saved with it) brings
+                // back exactly the connections the node's deletion took (core's DeletionLedger; a
+                // connection deleted on its own before stays deleted). An update of 'deleted' brought
+                // back the node alone (W4-10; INVEST-2, 2026-12-06).
+                $existingNode->fill([
                     'x' => $request->filled('x') ? $request->float('x') : $existingNode->x,
                     'y' => $request->filled('y') ? $request->float('y') : $existingNode->y,
                     'width' => $request->filled('width') ? $request->float('width') : $existingNode->width,
                     'height' => $request->filled('height') ? $request->float('height') : $existingNode->height,
-                    'deleted' => false,
-                    'deleted_by' => null,
                 ]);
+                if (! $existingNode->restore()) {
+                    return $this->errorResponse('Failed to add node', 500); // a 'restoring' listener refused
+                }
 
                 // Broadcast node added event
                 NodeAdded::dispatch($existingNode, $user);
@@ -636,10 +673,10 @@ class InvestigationsController extends BaseController
 
             $data = $request->only(['x', 'y', 'width', 'height', 'z_index', 'style', 'label_override', 'notes', 'tags', 'is_pinned', 'is_collapsed']);
 
-            // Validate numeric fields have reasonable bounds
+            // Validate numeric fields have reasonable bounds (a position: on the canvas)
             $validator = Validator::make($data, [
-                'x' => 'nullable|numeric|between:-100000,100000',
-                'y' => 'nullable|numeric|between:-100000,100000',
+                'x' => 'nullable|'.InvestigationNode::POSITION_RULE,
+                'y' => 'nullable|'.InvestigationNode::POSITION_RULE,
                 'width' => 'nullable|numeric|min:50|max:800',
                 'height' => 'nullable|numeric|min:30|max:600',
                 'z_index' => 'nullable|integer|between:0,10000',
@@ -717,17 +754,12 @@ class InvestigationsController extends BaseController
                 ->map(fn (InvestigationConnection $connection): string => $connection->record_id)
                 ->all();
 
-            // Soft delete node with audit trail
+            // Soft delete node with audit trail. Its connections go with it, through their model inside
+            // the node's deletion (InvestigationNode::$cascadeOnDelete; deleted_by passed on), so the
+            // node's restore brings them back: a raw update after the delete soft-deleted them
+            // unrecorded, and a restored node came back without them (W4-10; INVEST-2, 2026-12-06)
             $node->deleted_by = $user->getRecordId();
             $node->delete();
-
-            // Also soft delete related connections (scoped to this investigation)
-            InvestigationConnection::where('investigation_id', $investigationId)
-                ->where(function ($query) use ($nodeId) {
-                    $query->where('from_node_id', $nodeId)
-                          ->orWhere('to_node_id', $nodeId);
-                })
-                ->update(['deleted' => true, 'deleted_by' => $user->getRecordId()]);
 
             // Broadcast node removed event
             NodeRemoved::dispatch($nodeId, $investigationId, $user);
@@ -774,6 +806,22 @@ class InvestigationsController extends BaseController
             // Limit batch size to prevent DoS
             if (count($entities) > 100) {
                 return $this->errorResponse('Too many entities in batch (max 100)', 400);
+            }
+
+            // A position off the canvas is refused, the whole batch with it (W4-20; 422, nothing
+            // created): it was clamped to the edge silently, so the node landed somewhere else than
+            // asked. A position that is not a number is left out as before (the placement below).
+            $limit = InvestigationNode::POSITION_LIMIT;
+            foreach ($entities as $index => $entity) {
+                foreach (['x', 'y'] as $axis) {
+                    // negated: "1e400" is numeric and INF, past any bound
+                    if (is_array($entity) && isset($entity[$axis]) && is_numeric($entity[$axis])
+                        && ! (abs((float) $entity[$axis]) <= $limit)) {
+                        return $this->errorResponse('Validation failed', 422, ['errors' => [
+                            "entities.{$index}.{$axis}" => ["The {$axis} of a node must be between -{$limit} and {$limit}."],
+                        ]]);
+                    }
+                }
             }
 
             $linkableTypes = $plugin->getLinkableEntityTypes();
@@ -823,12 +871,12 @@ class InvestigationsController extends BaseController
                         continue;
                     }
 
-                    // Validate and bound position values
+                    // The position asked for (on the canvas: checked above), else a default one
                     $x = isset($entity['x']) && is_numeric($entity['x'])
-                        ? max(-100000, min(100000, (float) $entity['x']))
+                        ? (float) $entity['x']
                         : 100 + (count($created) * 50);
                     $y = isset($entity['y']) && is_numeric($entity['y'])
-                        ? max(-100000, min(100000, (float) $entity['y']))
+                        ? (float) $entity['y']
                         : 100 + (count($created) * 50);
 
                     $node = InvestigationNode::create([
@@ -894,8 +942,9 @@ class InvestigationsController extends BaseController
             }
 
             // Validate each position entry
+            $limit = InvestigationNode::POSITION_LIMIT;
             $validatedPositions = [];
-            foreach ($positions as $pos) {
+            foreach ($positions as $index => $pos) {
                 // Skip invalid entries: a node id that is not text ("Array to string conversion"
                 // in the (string) cast, a 500 for the whole batch) or a coordinate that is not a
                 // number (the (float) cast moved the node to 0, or to 1 for an array)
@@ -909,8 +958,13 @@ class InvestigationsController extends BaseController
                 $y = (float) $pos['y'];
                 $zIndex = isset($pos['z_index']) && is_numeric($pos['z_index']) ? (int) $pos['z_index'] : null;
 
-                if ($x < -100000 || $x > 100000 || $y < -100000 || $y > 100000) {
-                    continue; // Skip out-of-bounds entries
+                // A position off the canvas is refused, the whole batch with it (W4-20; 422, nothing
+                // moved): it was skipped silently, so the client was told the batch was saved while
+                // that node stayed where it was. (negated: "1e400" is numeric and INF)
+                if (! (abs($x) <= $limit && abs($y) <= $limit)) {
+                    return $this->errorResponse('Validation failed', 422, ['errors' => [
+                        "positions.{$index}" => ["The x and y of a node must be between -{$limit} and {$limit}."],
+                    ]]);
                 }
 
                 if ($zIndex !== null && ($zIndex < 0 || $zIndex > 10000)) {
@@ -1370,7 +1424,10 @@ class InvestigationsController extends BaseController
             $layoutService = $this->getLayoutService();
             // client input: a layout_type of null or an array reached isValidLayoutType(string), a
             // TypeError (500); the layout options were the whole body, cast with (float), then
-            // any number ("1e400" was INF: a 500), now each in its range (optionRules())
+            // any number ("1e400" was INF: a 500), now each in its range (optionRules()). The
+            // options are padding and spacing; any other field is ignored, as the module's routes
+            // ignore fields they do not know (node_width, node_height, min_gap and canvas_* went:
+            // W4-20, LayoutService::optionNames())
             $request->validate([
                 'layout_type' => 'nullable|string',
                 ...$layoutService->optionRules(),
@@ -1410,6 +1467,19 @@ class InvestigationsController extends BaseController
 
             // Apply layout algorithm using LayoutService
             $newPositions = $layoutService->calculateLayout($layoutType, $nodes, $connections, $options);
+
+            // Every position a layout stores is on the canvas (W4-20): one that needs more room
+            // than the canvas has for these nodes is refused, nothing moved. Its positions were
+            // stored past the range every route takes, which then refused or skipped those nodes'
+            // moves.
+            if (! $layoutService->withinCanvas($newPositions)) {
+                $limit = InvestigationNode::POSITION_LIMIT;
+
+                return $this->errorResponse(
+                    "The {$layoutType} layout needs more room than the canvas has for these nodes (x and y from -{$limit} to {$limit}). Choose another layout or less spacing.",
+                    422
+                );
+            }
 
             // Update node positions
             DB::transaction(function () use ($newPositions, $investigationId) {
@@ -1478,8 +1548,8 @@ class InvestigationsController extends BaseController
             $validator = Validator::make($request->all(), [
                 'tool' => "required|string|in:{$validTools}",
                 'points' => 'required|array|min:1|max:10000',
-                'points.*.x' => 'required|numeric|between:-100000,100000',
-                'points.*.y' => 'required|numeric|between:-100000,100000',
+                'points.*.x' => 'required|'.InvestigationNode::POSITION_RULE, // the canvas
+                'points.*.y' => 'required|'.InvestigationNode::POSITION_RULE,
                 'color' => 'nullable|string|max:7|regex:/^#[a-fA-F0-9]{6}$/',
                 'size' => 'nullable|numeric|min:0.5|max:50',
                 'line_style' => 'nullable|string|in:solid,dashed,dotted',
@@ -1550,8 +1620,8 @@ class InvestigationsController extends BaseController
 
             $validator = Validator::make($data, [
                 'points' => 'nullable|array|min:1|max:10000',
-                'points.*.x' => 'required_with:points|numeric|between:-100000,100000',
-                'points.*.y' => 'required_with:points|numeric|between:-100000,100000',
+                'points.*.x' => 'required_with:points|'.InvestigationNode::POSITION_RULE, // the canvas
+                'points.*.y' => 'required_with:points|'.InvestigationNode::POSITION_RULE,
                 'color' => 'nullable|string|max:7|regex:/^#[a-fA-F0-9]{6}$/',
                 'size' => 'nullable|numeric|min:0.5|max:50',
                 'line_style' => 'nullable|string|in:solid,dashed,dotted',
@@ -1654,6 +1724,27 @@ class InvestigationsController extends BaseController
                 return $this->errorResponse('Too many drawings in batch (max 100)', 400);
             }
 
+            // A drawing with a point off the canvas is refused, the whole batch with it (owner's
+            // answer, 2026-12-06; INVEST-2; 422 naming the drawing and the point, nothing stored), as
+            // the positions batch and a single drawing's store / update refuse one: it was skipped
+            // silently, so the client was told the batch was saved. (negated: "1e400" is numeric
+            // and INF.) A point that is not a number still has its drawing skipped, as before.
+            $limit = InvestigationNode::POSITION_LIMIT;
+            foreach ($drawings as $index => $drawingData) {
+                if (! is_array($drawingData) || ! isset($drawingData['points']) || ! is_array($drawingData['points'])
+                    || count($drawingData['points']) > 10000) {
+                    continue; // skipped below, nothing of it stored
+                }
+                foreach ($drawingData['points'] as $p => $point) {
+                    if (is_array($point) && isset($point['x'], $point['y']) && is_numeric($point['x']) && is_numeric($point['y'])
+                        && ! (abs((float) $point['x']) <= $limit && abs((float) $point['y']) <= $limit)) {
+                        return $this->errorResponse('Validation failed', 422, ['errors' => [
+                            "drawings.{$index}.points.{$p}" => ["The x and y of a drawing's point must be between -{$limit} and {$limit}."],
+                        ]]);
+                    }
+                }
+            }
+
             $validTools = InvestigationDrawing::VALID_TOOLS;
             $validLineStyles = ['solid', 'dashed', 'dotted'];
             $validArrowTypes = ['none', 'one-way', 'two-way'];
@@ -1677,7 +1768,8 @@ class InvestigationsController extends BaseController
                         continue;
                     }
 
-                    // Validate and sanitize points - skip drawings with invalid coordinates
+                    // Validate and sanitize points - skip drawings with coordinates that are not
+                    // numbers (one off the canvas was refused above)
                     $validPoints = [];
                     $pointsValid = true;
                     foreach ($drawingData['points'] as $point) {
@@ -1685,16 +1777,10 @@ class InvestigationsController extends BaseController
                             $pointsValid = false;
                             break;
                         }
-                        $x = (float) $point['x'];
-                        $y = (float) $point['y'];
-                        if ($x < -100000 || $x > 100000 || $y < -100000 || $y > 100000) {
-                            $pointsValid = false;
-                            break;
-                        }
-                        $validPoints[] = ['x' => $x, 'y' => $y];
+                        $validPoints[] = ['x' => (float) $point['x'], 'y' => (float) $point['y']];
                     }
-                    if (!$pointsValid || empty($validPoints)) {
-                        continue;
+                    if (!$pointsValid) {
+                        continue; // (points is not empty, checked above: every point taken is one)
                     }
 
                     // Validate and sanitize optional fields

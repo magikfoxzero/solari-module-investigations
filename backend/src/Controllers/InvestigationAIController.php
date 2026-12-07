@@ -548,14 +548,36 @@ class InvestigationAIController extends BaseController
                 // MindMapApplyPropertyTest)
             }
 
-            // Calculate starting position based on existing nodes to avoid overlap
-            $maxY = 100;
+            // Calculate starting position based on existing nodes to avoid overlap: 150 below the
+            // lowest bottom edge, each node's y + its stored height (W4-20: the highest y + 250,
+            // so the map's first row overlapped a node taller than 250 there). The same start as
+            // before for nodes 100 high, and 350 on an empty canvas.
+            $bottom = 200.0;
             foreach ($existingNodes as $existingNode) {
-                if ($existingNode->y > $maxY) {
-                    $maxY = $existingNode->y;
+                $bottom = max($bottom, $existingNode->y + $existingNode->height);
+            }
+            $startY = $bottom + 150; // Start below existing nodes with some padding
+
+            // The map's rows (4 nodes, 200 apart) stay on the canvas (W4-20): the nodes it can
+            // create are at most its titles not on the canvas yet (matched as the loop below
+            // matches them; a record that cannot be created makes one fewer), so its last row is
+            // known before anything is made. Past the canvas's bottom edge (InvestigationNode::
+            // POSITION_LIMIT) the map is refused, nothing made: it was stored past the range every
+            // route takes for a position, and those nodes' moves were then refused or skipped.
+            $newTitles = [];
+            foreach ($nodes as $node) {
+                $title = strtolower(trim(ArrayShape::string($node, 'content', DataOrigin::Input)));
+                if (! isset($existingTitleMap[$title])) {
+                    $newTitles[$title] = true;
                 }
             }
-            $startY = $maxY + 250; // Start below existing nodes with some padding
+            $limit = InvestigationNode::POSITION_LIMIT;
+            if ($newTitles !== [] && $startY + intdiv(count($newTitles) - 1, 4) * 200 > $limit) {
+                return $this->errorResponse(
+                    "The mind map does not fit on the canvas below its nodes (y up to {$limit}). Move nodes up or remove some first.",
+                    422
+                );
+            }
 
             // The map's writes are one transaction: a failure midway (a node or connection that
             // cannot be stored: the 500 below) keeps nothing - no record, node or connection of

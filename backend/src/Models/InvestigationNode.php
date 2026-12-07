@@ -4,6 +4,7 @@ namespace NewSolari\Investigations\Models;
 
 use NewSolari\Core\Entity\BaseEntity;
 use NewSolari\Core\Entity\Models\EntityTypeRegistry;
+use NewSolari\Core\Entity\Traits\SoftDeleteCascade;
 use NewSolari\Core\Entity\Traits\SoftDeletes;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -24,6 +25,20 @@ use NewSolari\Investigations\Support\EntityText;
 class InvestigationNode extends Model
 {
     use SoftDeletes;
+    use SoftDeleteCascade;
+
+    /**
+     * A node's delete soft-deletes its connections through their model, inside its own deletion
+     * (SoftDeleteCascade), so core's DeletionLedger records them as taken by the node and the
+     * node's restore() brings exactly those back (the owner's answer W4-10, CORE-RESTORE's exact
+     * restore; INVEST-2, 2026-12-06; verification/coverage/investigations.md INVS-13). destroyNode()
+     * soft-deleted them with a raw update after the node's delete: nothing recorded them, and a
+     * restored node came back with none of its connections. A connection deleted on its own before
+     * (already deleted: not in these relations) is not taken, and stays deleted.
+     *
+     * @var list<string>
+     */
+    protected static array $cascadeOnDelete = ['outgoingConnections', 'incomingConnections'];
 
     /**
      * The table associated with the model.
@@ -134,6 +149,21 @@ class InvestigationNode extends Model
         'inventory_object' => ['width' => 180, 'height' => 80],
         'default' => ['width' => 180, 'height' => 80],
     ];
+
+    /**
+     * The canvas: a node's x and y lie within -POSITION_LIMIT..POSITION_LIMIT (owner's answer
+     * W4-20; INVEST-2, 2026-12-06). Every route that stores a node's position refuses one outside
+     * it (422: create, restore, update, the positions batch, bulk add), every layout and the mind
+     * map keep to it (LayoutService::withinCanvas(); a layout or map that would not fit is a 422,
+     * nothing moved), and the SPA clamps a dragged node to the same limit (CANVAS_POSITION_LIMIT
+     * in frontend/store.ts; it clamped to 10000, so a node placed past that jumped back when
+     * dragged). The columns (investigation_nodes.x / y, decimal(10,2)) would hold
+     * +-99,999,999.99.
+     */
+    public const POSITION_LIMIT = 100000;
+
+    /** The validation rule of a position on the canvas (POSITION_LIMIT). */
+    public const POSITION_RULE = 'numeric|between:-'.self::POSITION_LIMIT.','.self::POSITION_LIMIT;
 
     /**
      * Boot the model.

@@ -28,6 +28,29 @@ import type {
 } from './types';
 import * as investigationsApi from './api';
 
+/**
+ * The canvas: a node's x and y lie within -CANVAS_POSITION_LIMIT..CANVAS_POSITION_LIMIT, the
+ * range the API takes for a node's position (InvestigationNode::POSITION_LIMIT in the backend)
+ * and keeps every layout to. A dragged node is clamped to it.
+ */
+export const CANVAS_POSITION_LIMIT = 100000;
+
+/** The zoom range (the API's canvas state takes the same: InvestigationsPlugin::MIN_ZOOM / MAX_ZOOM). */
+export const MIN_ZOOM = 0.1;
+export const MAX_ZOOM = 4;
+
+/**
+ * The pan (viewport) the canvas keeps to, and the API saves (InvestigationsPlugin::PAN_LIMIT):
+ * canvas point c is drawn at screen point pan + c * zoom, so every pan that shows anything of the
+ * canvas - a node within +-CANVAS_POSITION_LIMIT plus its size, at most 800 - on a view of at most
+ * 10000 px lies within MAX_ZOOM * (CANVAS_POSITION_LIMIT + 800) + 10000 = 413200. Panning was
+ * unbounded, and the API saved only +-100000.
+ */
+export const CANVAS_PAN_LIMIT = MAX_ZOOM * (CANVAS_POSITION_LIMIT + 800) + 10000;
+
+const clampPan = (value: number): number =>
+  Math.max(-CANVAS_PAN_LIMIT, Math.min(CANVAS_PAN_LIMIT, Number.isFinite(value) ? value : 0));
+
 // Generate random color for presence
 const generateUserColor = (): string => {
   const colors = [
@@ -477,8 +500,9 @@ export const useInvestigationsStore = create<InvestigationsState>((set, get) => 
   },
 
   // Canvas State Actions
-  setViewport: (viewport) => set({ viewport }),
-  setZoom: (zoom) => set({ zoom: Math.max(0.1, Math.min(4, zoom)) }),
+  // the pan the API saves (CANVAS_PAN_LIMIT); panning was unbounded
+  setViewport: (viewport) => set({ viewport: { x: clampPan(viewport.x), y: clampPan(viewport.y) } }),
+  setZoom: (zoom) => set({ zoom: Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom)) }),
   setIsPanning: (isPanning) => set({ isPanning }),
 
   fitToContent: () => {
@@ -775,12 +799,11 @@ export const useInvestigationsStore = create<InvestigationsState>((set, get) => 
   },
 
   updateNodePosition: (nodeId, x, y, zIndex) => {
-    // Clamp positions to reasonable bounds to prevent overflow issues
-    // Canvas bounds: -10000 to 10000 for both axes
-    const MAX_POSITION = 10000;
-    const MIN_POSITION = -10000;
-    const clampedX = Math.max(MIN_POSITION, Math.min(MAX_POSITION, Number.isFinite(x) ? x : 0));
-    const clampedY = Math.max(MIN_POSITION, Math.min(MAX_POSITION, Number.isFinite(y) ? y : 0));
+    // Clamp positions to the canvas the API takes (CANVAS_POSITION_LIMIT): it clamped to
+    // +-10000, so a node a layout or another client had placed past 10000 jumped back when
+    // dragged (W4-20)
+    const clampedX = Math.max(-CANVAS_POSITION_LIMIT, Math.min(CANVAS_POSITION_LIMIT, Number.isFinite(x) ? x : 0));
+    const clampedY = Math.max(-CANVAS_POSITION_LIMIT, Math.min(CANVAS_POSITION_LIMIT, Number.isFinite(y) ? y : 0));
 
     // Optimistic local update
     set((state) => ({

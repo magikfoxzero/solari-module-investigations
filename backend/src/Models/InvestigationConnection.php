@@ -2,6 +2,7 @@
 
 namespace NewSolari\Investigations\Models;
 
+use NewSolari\Core\Contracts\HasDeletionEnds;
 use NewSolari\Core\Entity\Traits\SoftDeletes;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -15,10 +16,30 @@ use Illuminate\Support\Str;
  *
  * Security:
  * - Access controlled via parent Investigation
+ *
+ * A connection names its two nodes (HasDeletionEnds): when a node's deletion took it and that node
+ * is restored, it comes back only if the other node is live; a node deleted on its own after that
+ * deletion gets it handed over and brings it back with its own restore (core's DeletionLedger;
+ * INVEST-2's INVS-13 finding, CORE-RESTORE 2026-12-06; coverage/investigations.md INVS-14). Until
+ * then a restored node brought back a connection to a deleted node.
  */
-class InvestigationConnection extends Model
+class InvestigationConnection extends Model implements HasDeletionEnds
 {
     use SoftDeletes;
+
+    /**
+     * The two nodes it joins, as [table, record_id].
+     *
+     * @return list<array{string, string|null}>
+     */
+    public function deletionEnds(): array
+    {
+        $nodes = (new InvestigationNode)->getTable();
+        $from = $this->getAttribute('from_node_id');
+        $to = $this->getAttribute('to_node_id');
+
+        return [[$nodes, is_string($from) ? $from : null], [$nodes, is_string($to) ? $to : null]];
+    }
 
     /**
      * The table associated with the model.

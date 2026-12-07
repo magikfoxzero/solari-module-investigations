@@ -4,6 +4,7 @@ namespace NewSolari\Investigations\Services;
 
 use NewSolari\Core\Support\ArrayShape;
 use NewSolari\Investigations\Models\Investigation;
+use NewSolari\Investigations\Models\InvestigationNode;
 use NewSolari\Investigations\Support\StoredNumber;
 
 /**
@@ -20,6 +21,21 @@ use NewSolari\Investigations\Support\StoredNumber;
  * Node arrays are our stored nodes (their x/y/width/height read with StoredNumber, a logged 500
  * if malformed); options are the caller's validated numbers.
  *
+ * Every layout spaces the nodes by each node's stored width and height (owner's answer W4-20;
+ * INVEST-2, 2026-12-06): grid, timeline, hierarchical and radial sized every node by the
+ * node_width / node_height options (radial by a fixed 200 x 100), so a resized node (the API
+ * takes up to 800 x 600) overlapped its neighbours. A node without a stored size counts as
+ * DEFAULT_NODE_WIDTH x DEFAULT_NODE_HEIGHT. The options are padding and spacing (optionNames());
+ * node_width, node_height, min_gap, canvas_width and canvas_height went, as nothing read them
+ * once the sizes are the stored ones (every stored node has one).
+ *
+ * The positions a layout gives are meant for the canvas, x and y within
+ * +-InvestigationNode::POSITION_LIMIT: the timeline's row and a hierarchical level's row wrap at
+ * its right edge, and withinCanvas() tells whether a result fits (applyLayout() refuses one that
+ * does not, 422, nothing moved). The timeline passed the edge from about 334 default nodes and a
+ * hierarchical level from about 250, and the routes then refused (updateNode) or skipped
+ * (updateNodePositions) those nodes' moves.
+ *
  * @phpstan-type LayoutNode array{record_id: string, ...<string, mixed>}
  * @phpstan-type LayoutConnection array{from_node_id: string, to_node_id: string, ...<string, mixed>}
  * @phpstan-type Position array{x: float, y: float}
@@ -29,19 +45,24 @@ use NewSolari\Investigations\Support\StoredNumber;
 class LayoutService
 {
     /**
-     * Default layout parameters.
-     * Minimum gap ensures nodes never touch.
+     * The size a node without a stored one counts as: investigation_nodes.width / height's column
+     * defaults (200 x 100). Every stored node has a size (the columns are NOT NULL and a new node
+     * gets its entity type's), so only a caller that passes none meets these.
+     */
+    public const DEFAULT_NODE_WIDTH = 200.0;
+
+    public const DEFAULT_NODE_HEIGHT = 100.0;
+
+    /**
+     * Default layout parameters: the padding before the first node and the spacing between nodes
+     * (each layout keeps at least max(30, spacing) between nodes; radial and force-directed keep
+     * their own gaps, 30 and 50).
      *
      * @var array<string, float>
      */
     protected array $defaults = [
         'padding' => 50.0,
-        'node_width' => 200.0,
-        'node_height' => 100.0,
         'spacing' => 100.0,
-        'min_gap' => 30.0, // Minimum 30px between nodes
-        'canvas_width' => 2000.0, // Larger canvas for more room
-        'canvas_height' => 1500.0,
     ];
 
     /**
@@ -50,7 +71,7 @@ class LayoutService
      * @param string $layoutType The layout algorithm to use
      * @param list<LayoutNode> $nodes Array of node data
      * @param list<LayoutConnection> $connections Array of connection data
-     * @param array<string, float> $options Layout options (optionNames(): padding, node_width, etc.)
+     * @param array<string, float> $options Layout options (optionNames(): padding, spacing; any other key is not read)
      * @return array<string, Position> Node positions keyed by record_id
      */
     public function calculateLayout(string $layoutType, array $nodes, array $connections, array $options = []): array
@@ -69,19 +90,19 @@ class LayoutService
         $connections = array_values(array_filter($connections,
             fn (array $connection): bool => isset($nodeIds[$connection['from_node_id']], $nodeIds[$connection['to_node_id']])));
 
-        // Merge options with defaults
+        // Merge options with defaults; each node's size is its stored one (the defaults for none)
         $opts = array_merge($this->defaults, $options);
         $padding = $opts['padding'];
-        $nodeWidth = $opts['node_width'];
-        $nodeHeight = $opts['node_height'];
         $spacing = $opts['spacing'];
+        $nodeWidth = self::DEFAULT_NODE_WIDTH;
+        $nodeHeight = self::DEFAULT_NODE_HEIGHT;
 
         return match ($layoutType) {
             Investigation::LAYOUT_GRID => $this->calculateGridLayout($nodes, $nodeWidth, $nodeHeight, $spacing, $padding),
             Investigation::LAYOUT_HIERARCHICAL => $this->calculateHierarchicalLayout($nodes, $connections, $nodeWidth, $nodeHeight, $spacing, $padding),
-            Investigation::LAYOUT_RADIAL => $this->calculateRadialLayout($nodes, $connections, $padding),
+            Investigation::LAYOUT_RADIAL => $this->calculateRadialLayout($nodes, $connections, $padding, $nodeWidth, $nodeHeight),
             Investigation::LAYOUT_TIMELINE => $this->calculateTimelineLayout($nodes, $nodeWidth, $nodeHeight, $spacing, $padding),
-            Investigation::LAYOUT_FORCE => $this->calculateForceDirectedLayout($nodes, $connections, $opts),
+            Investigation::LAYOUT_FORCE => $this->calculateForceDirectedLayout($nodes, $connections),
             default => $this->preservePositions($nodes),
         };
     }
@@ -105,16 +126,31 @@ class LayoutService
     }
 
     /**
+     * A node's stored width and height (StoredNumber: a malformed one is a logged 500), and
+     * $defaultWidth / $defaultHeight where it has none.
+     *
+     * @param LayoutNode $node
+     * @return array{float, float}
+     */
+    protected function nodeSize(array $node, float $defaultWidth, float $defaultHeight): array
+    {
+        return [StoredNumber::of($node, 'width', $defaultWidth), StoredNumber::of($node, 'height', $defaultHeight)];
+    }
+
+    /**
      * Calculate grid layout positions.
-     * Arranges nodes in a square grid pattern with guaranteed minimum gap.
+     * Arranges nodes in a square grid pattern with guaranteed minimum gap: each column as wide
+     * as its widest node and each row as tall as its tallest (stored sizes; $nodeWidth /
+     * $nodeHeight for a node without one), max(30, spacing) between them. Every cell was the
+     * node_width x node_height option, so a larger node overlapped its neighbours (W4-20).
      *
      * @param list<LayoutNode> $nodes
      * @return array<string, Position>
      */
     public function calculateGridLayout(
         array $nodes,
-        float $nodeWidth = 200,
-        float $nodeHeight = 100,
+        float $nodeWidth = self::DEFAULT_NODE_WIDTH,
+        float $nodeHeight = self::DEFAULT_NODE_HEIGHT,
         float $spacing = 50,
         float $padding = 50
     ): array {
@@ -128,16 +164,35 @@ class LayoutService
         // Ensure minimum gap of 30px between nodes
         $minGap = max(30, $spacing);
         $columns = max(1, (int) ceil(sqrt($nodeCount)));
-        $cellWidth = $nodeWidth + $minGap;
-        $cellHeight = $nodeHeight + $minGap;
+
+        $columnWidths = array_fill(0, $columns, 0.0);
+        $rowHeights = [];
+        foreach ($nodes as $index => $node) {
+            [$width, $height] = $this->nodeSize($node, $nodeWidth, $nodeHeight);
+            $col = $index % $columns;
+            $row = intdiv($index, $columns);
+            $columnWidths[$col] = max($columnWidths[$col], $width);
+            $rowHeights[$row] = max($rowHeights[$row] ?? 0.0, $height);
+        }
+
+        // each column starts past the widest node of the one before, each row past the tallest
+        $columnX = [];
+        $x = $padding;
+        foreach ($columnWidths as $col => $width) {
+            $columnX[$col] = $x;
+            $x += $width + $minGap;
+        }
+        $rowY = [];
+        $y = $padding;
+        foreach ($rowHeights as $row => $height) {
+            $rowY[$row] = $y;
+            $y += $height + $minGap;
+        }
 
         foreach ($nodes as $index => $node) {
-            $col = $index % $columns;
-            $row = (int) floor($index / $columns);
-
             $positions[$node['record_id']] = [
-                'x' => $padding + ($col * $cellWidth),
-                'y' => $padding + ($row * $cellHeight),
+                'x' => $columnX[$index % $columns],
+                'y' => $rowY[intdiv($index, $columns)],
             ];
         }
 
@@ -146,7 +201,11 @@ class LayoutService
 
     /**
      * Calculate hierarchical layout positions.
-     * Places nodes in levels based on connection depth using BFS.
+     * Places nodes in levels based on connection depth using BFS. Each node takes its stored
+     * width (+ 2 gaps) in its level's row, a row wraps at the canvas's right edge into another
+     * row of the level, and each row is as tall as its tallest node (+ 3 gaps): W4-20 - every
+     * node was the node_width x node_height option, and a level of about 250 default nodes ran
+     * past the canvas.
      *
      * @param list<LayoutNode> $nodes
      * @param list<LayoutConnection> $connections
@@ -155,8 +214,8 @@ class LayoutService
     public function calculateHierarchicalLayout(
         array $nodes,
         array $connections,
-        float $nodeWidth = 200,
-        float $nodeHeight = 100,
+        float $nodeWidth = self::DEFAULT_NODE_WIDTH,
+        float $nodeHeight = self::DEFAULT_NODE_HEIGHT,
         float $spacing = 50,
         float $padding = 50
     ): array {
@@ -225,23 +284,35 @@ class LayoutService
             }
         }
 
+        $sizes = [];
+        foreach ($nodes as $node) {
+            $sizes[$node['record_id']] = $this->nodeSize($node, $nodeWidth, $nodeHeight);
+        }
+
         // Calculate positions with generous spacing for connections
         // Ensure minimum 30px gap between nodes
         $minGap = max(30, $spacing);
-        $horizontalSpacing = $nodeWidth + $minGap * 2; // More room for horizontal connections
-        $levelHeight = $nodeHeight + $minGap * 3; // More room for vertical connections
+        $horizontalGap = $minGap * 2; // More room for horizontal connections
+        $verticalGap = $minGap * 3; // More room for vertical connections
 
-        foreach ($levels as $level => $nodeIds) {
-            // Center nodes within their level
-            $levelWidth = count($nodeIds) * $horizontalSpacing;
-            $startX = $padding;
-
-            foreach ($nodeIds as $index => $nodeId) {
-                $positions[$nodeId] = [
-                    'x' => $startX + ($index * $horizontalSpacing),
-                    'y' => $padding + ($level * $levelHeight),
-                ];
+        ksort($levels);
+        $y = $padding;
+        foreach ($levels as $nodeIds) {
+            $x = $padding;
+            $rowHeight = 0.0;
+            foreach ($nodeIds as $nodeId) {
+                [$width, $height] = $sizes[$nodeId] ?? [$nodeWidth, $nodeHeight]; // (a direct caller's connection to no node)
+                // the row ends at the canvas's right edge: the level goes on in a row below
+                if ($x > $padding && $x + $width > InvestigationNode::POSITION_LIMIT) {
+                    $x = $padding;
+                    $y += $rowHeight + $verticalGap;
+                    $rowHeight = 0.0;
+                }
+                $positions[$nodeId] = ['x' => $x, 'y' => $y];
+                $x += $width + $horizontalGap;
+                $rowHeight = max($rowHeight, $height);
             }
+            $y += $rowHeight + $verticalGap;
         }
 
         return $positions;
@@ -252,6 +323,11 @@ class LayoutService
      * Places nodes in concentric circles from a center node.
      * Uses BFS to organize nodes by connection depth from center.
      *
+     * Spacing comes from each ring's largest stored node ($nodeWidth / $nodeHeight for a node
+     * without a size; W4-20: every node was taken as 200 x 100). Nodes the centre's component does
+     * not reach share one ring past the last (each had a ring of its own, one node at the top of
+     * each: a column of rings that left the canvas from about 375 such nodes).
+     *
      * @param list<LayoutNode> $nodes
      * @param list<LayoutConnection> $connections
      * @return array<string, Position>
@@ -259,7 +335,9 @@ class LayoutService
     public function calculateRadialLayout(
         array $nodes,
         array $connections,
-        float $padding = 50
+        float $padding = 50,
+        float $nodeWidth = self::DEFAULT_NODE_WIDTH,
+        float $nodeHeight = self::DEFAULT_NODE_HEIGHT
     ): array {
         $positions = [];
         $nodeCount = count($nodes);
@@ -271,12 +349,11 @@ class LayoutService
         $centerX = 600 + $padding;
         $centerY = 500 + $padding;
         $minGap = 30;
-        $nodeWidth = 200;
-        $nodeHeight = 100;
 
-        // Calculate minimum radius to prevent overlap
-        // For n nodes in a circle, arc length between nodes should be > node width + gap
-        $minArcLength = $nodeWidth + $minGap * 2;
+        $sizes = [];
+        foreach ($nodes as $node) {
+            $sizes[$node['record_id']] = $this->nodeSize($node, $nodeWidth, $nodeHeight);
+        }
 
         // Build connection maps
         $incoming = [];
@@ -334,47 +411,67 @@ class LayoutService
             }
         }
 
-        // Add any unvisited nodes past the last ring, each on a ring of its own (as before: the
-        // last ring's number was looked up again for every such node - max() over every ring, so
-        // quadratic in them, 6.8 s for 50,000 unconnected nodes; now counted on; FIXUP-6)
-        $maxRing = max(array_keys($rings)); // the BFS always placed the center in ring 0
+        // Add any unvisited nodes on one ring past the last (W4-20: each had a ring of its own,
+        // as FIXUP-6 kept it while making the walk linear - one node at the top of each ring, a
+        // column that left the canvas from about 375 such nodes)
+        $unreached = [];
         foreach ($nodes as $node) {
             if (!isset($visited[$node['record_id']])) {
-                $maxRing++;
-                $rings[$maxRing][] = $node['record_id'];
+                $unreached[] = $node['record_id'];
             }
+        }
+        if ($unreached !== []) {
+            $rings[] = $unreached; // the BFS rings are 0..k: this one is k + 1
         }
 
         // Place center node
         $positions[$centerNode] = ['x' => $centerX, 'y' => $centerY];
 
-        // Two nodes (of the size assumed here) at least $minDistance apart, centre to centre, are
-        // $minGap apart on one axis at least: closer on both axes is closer than the corner
-        // (nodeWidth + minGap, nodeHeight + minGap). Every ring is that far from the previous one
-        // and every two neighbours in a ring are (a chord of 2r * sin(pi / n)). Rings were a fixed
-        // 160 apart (less than a node's width: the nodes at 3 and 9 o'clock of consecutive rings
-        // overlapped), and a ring pushed out by its node count could land on the next ring
-        // (INVEST 2026-12-02, LayoutPropertyTest).
-        $minDistance = hypot($nodeWidth + $minGap, $nodeHeight + $minGap);
+        // Each ring's largest node (stored sizes)
+        $ringWidth = [];
+        $ringHeight = [];
+        foreach ($rings as $ring => $nodeIds) {
+            $ringWidth[$ring] = 0.0;
+            $ringHeight[$ring] = 0.0;
+            foreach ($nodeIds as $nodeId) {
+                [$width, $height] = $sizes[$nodeId] ?? [$nodeWidth, $nodeHeight];
+                $ringWidth[$ring] = max($ringWidth[$ring], $width);
+                $ringHeight[$ring] = max($ringHeight[$ring], $height);
+            }
+        }
 
-        // Place nodes in concentric rings
-        $baseRadius = max(300, $nodeWidth * 1.5 + $minGap, $minDistance); // Start with adequate radius
-        $ringSpacing = max($nodeHeight + $minGap * 2, 150, $minDistance); // Space between rings
-
+        // Two nodes no larger than W x H at least hypot(W + minGap, H + minGap) apart (top-left
+        // to top-left, as placed) are $minGap apart on one axis at least: closer on both axes is
+        // closer than that corner. So, with W x H the larger node of each pair:
+        //  - neighbours in ring k: a chord 2r * sin(pi / n), at least $ownDistance (ring k's W x H);
+        //  - ring k from ring k - 1: r_k >= r_(k-1) + $minDistance (the two rings' W x H; the
+        //    centre is ring 0, r_0 = 0, and r_1 >= $minDistance);
+        //  - rings i < j - 1: r_j - r_i >= s_(i+1) + s_j, each at least the hypot of its own ring's
+        //    node, and a + b >= hypot(a, b) covers the larger of the two nodes on each axis.
+        // Rings were a fixed 160 apart (less than a node's width: the nodes at 3 and 9 o'clock of
+        // consecutive rings overlapped), and a ring pushed out by its node count could land on the
+        // next ring (INVEST 2026-12-02, LayoutPropertyTest); every node was 200 x 100 (W4-20).
         ksort($rings);
         $previousRadius = 0.0;
         foreach ($rings as $ring => $nodeIds) {
             if ($ring === 0) continue; // Skip center node
 
+            $width = max($ringWidth[$ring - 1], $ringWidth[$ring]);
+            $height = max($ringHeight[$ring - 1], $ringHeight[$ring]);
+            $minDistance = hypot($width + $minGap, $height + $minGap);
+
             // Calculate radius for this ring: past the previous ring
-            $radius = $ring === 1 ? $baseRadius : $previousRadius + $ringSpacing;
+            $radius = $ring === 1
+                ? max(300, $width * 1.5 + $minGap, $minDistance) // Start with adequate radius
+                : $previousRadius + max($height + $minGap * 2, 150, $minDistance); // Space between rings
 
             // Ensure radius is large enough so neighbours in the ring keep the distance (and
-            // the arc length 2*PI*r / n is > minArcLength, as before)
+            // the arc length 2*PI*r / n is > the node's width + two gaps, as before)
             $nodesInRing = count($nodeIds);
-            $requiredRadius = ($nodesInRing * $minArcLength) / (2 * M_PI);
+            $requiredRadius = ($nodesInRing * ($ringWidth[$ring] + $minGap * 2)) / (2 * M_PI);
             if ($nodesInRing > 1) {
-                $requiredRadius = max($requiredRadius, $minDistance / (2 * sin(M_PI / $nodesInRing)));
+                $ownDistance = hypot($ringWidth[$ring] + $minGap, $ringHeight[$ring] + $minGap);
+                $requiredRadius = max($requiredRadius, $ownDistance / (2 * sin(M_PI / $nodesInRing)));
             }
             $radius = max($radius, $requiredRadius);
             $previousRadius = $radius;
@@ -396,29 +493,37 @@ class LayoutService
 
     /**
      * Calculate timeline layout positions.
-     * Arranges nodes horizontally with guaranteed minimum gap.
+     * Arranges nodes horizontally with guaranteed minimum gap: each node takes its stored width
+     * (+ the gap), and the row goes on to the canvas's right edge, then wraps into a row below
+     * its tallest node (W4-20: every node was node_width wide, and the row ran past the canvas
+     * from about 334 default nodes).
      *
      * @param list<LayoutNode> $nodes
      * @return array<string, Position>
      */
     public function calculateTimelineLayout(
         array $nodes,
-        float $nodeWidth = 200,
-        float $nodeHeight = 100,
+        float $nodeWidth = self::DEFAULT_NODE_WIDTH,
+        float $nodeHeight = self::DEFAULT_NODE_HEIGHT,
         float $spacing = 50,
         float $padding = 50
     ): array {
         $positions = [];
         $minGap = max(30, $spacing);
-        $timelineY = $padding + 100;
-        $startX = $padding;
-        $cellWidth = $nodeWidth + $minGap;
+        $x = $padding;
+        $y = $padding + 100;
+        $rowHeight = 0.0;
 
-        foreach ($nodes as $index => $node) {
-            $positions[$node['record_id']] = [
-                'x' => $startX + ($index * $cellWidth),
-                'y' => $timelineY,
-            ];
+        foreach ($nodes as $node) {
+            [$width, $height] = $this->nodeSize($node, $nodeWidth, $nodeHeight);
+            if ($x > $padding && $x + $width > InvestigationNode::POSITION_LIMIT) {
+                $x = $padding;
+                $y += $rowHeight + $minGap;
+                $rowHeight = 0.0;
+            }
+            $positions[$node['record_id']] = ['x' => $x, 'y' => $y];
+            $x += $width + $minGap;
+            $rowHeight = max($rowHeight, $height);
         }
 
         return $positions;
@@ -432,15 +537,18 @@ class LayoutService
      * 3. Minimal connection crossings
      * 4. Separate constellations for disconnected components
      *
+     * Each node keeps its stored size in the gap between two nodes (repulsion, enforceMinimumGap(),
+     * separateBySweep()); a node without one, and the area the simulation starts to spread a
+     * component over, count DEFAULT_NODE_WIDTH x DEFAULT_NODE_HEIGHT (it was the node_width /
+     * node_height options, which no longer exist).
+     *
      * @param list<LayoutNode> $nodes
      * @param list<LayoutConnection> $connections
-     * @param array<string, float> $options
      * @return array<string, Position>
      */
     public function calculateForceDirectedLayout(
         array $nodes,
-        array $connections,
-        array $options = []
+        array $connections
     ): array {
         $positions = [];
         $nodeCount = count($nodes);
@@ -449,9 +557,9 @@ class LayoutService
             return $positions;
         }
 
-        // Node dimensions
-        $nodeWidth = $options['node_width'] ?? 200.0;
-        $nodeHeight = $options['node_height'] ?? 100.0;
+        // Node dimensions (for a node without a stored size)
+        $nodeWidth = self::DEFAULT_NODE_WIDTH;
+        $nodeHeight = self::DEFAULT_NODE_HEIGHT;
         $minGap = 50.0; // Comfortable gap between nodes
 
         // Build adjacency data
@@ -612,7 +720,8 @@ class LayoutService
             ];
         }
 
-        // Calculate optimal area for this component
+        // Calculate optimal area for this component (the spread the simulation starts from, by the
+        // default size; the gap is enforced afterwards with each node's stored size)
         $optimalArea = $nodeCount * ($nodeWidth + $minGap) * ($nodeHeight + $minGap) * 2.5;
         $optimalSize = sqrt($optimalArea);
         $width = max(800, $optimalSize);
@@ -1093,8 +1202,8 @@ class LayoutService
         foreach ($nodes as $i => $node) {
             $x = StoredNumber::of($node, 'x', 0.0, "nodes.{$i}");
             $y = StoredNumber::of($node, 'y', 0.0, "nodes.{$i}");
-            $width = StoredNumber::of($node, 'width', 200.0, "nodes.{$i}");
-            $height = StoredNumber::of($node, 'height', 100.0, "nodes.{$i}");
+            $width = StoredNumber::of($node, 'width', self::DEFAULT_NODE_WIDTH, "nodes.{$i}");
+            $height = StoredNumber::of($node, 'height', self::DEFAULT_NODE_HEIGHT, "nodes.{$i}");
 
             $minX = min($minX, $x);
             $minY = min($minY, $y);
@@ -1136,7 +1245,11 @@ class LayoutService
     }
 
     /**
-     * The options calculateLayout() takes (each a number).
+     * The options calculateLayout() takes (each a number): padding and spacing. node_width,
+     * node_height, min_gap, canvas_width and canvas_height went (W4-20): the sizes are each
+     * node's stored one, and nothing read the other three. applyLayout() reads these names only;
+     * any other field of the request is ignored, as every route of the module takes the fields it
+     * knows ($request->only() / the validator's validated()).
      *
      * @return list<string>
      */
@@ -1146,22 +1259,37 @@ class LayoutService
     }
 
     /**
-     * The range each option takes: a node no larger than the API lets one be (updateNode:
-     * width 50-800, height 30-600), and padding and spacing that keep every layout's positions
-     * finite and inside investigation_nodes.x / y (decimal(10,2)) for any canvas of a few
-     * thousand nodes. min_gap and the canvas size are taken but no layout reads them.
+     * The range each option takes: padding and spacing that keep every layout's positions finite
+     * (INVEST 2026-12-02: "1e400" was INF). Whether a canvas fits with them is withinCanvas()'s.
      *
      * @var array<string, array{int, int}>
      */
     private const OPTION_RANGES = [
         'padding' => [0, 10000],
-        'node_width' => [50, 800],
-        'node_height' => [30, 600],
         'spacing' => [0, 2000],
-        'min_gap' => [0, 1000],
-        'canvas_width' => [100, 100000],
-        'canvas_height' => [100, 100000],
     ];
+
+    /**
+     * Whether every position lies on the canvas: x and y within
+     * +-InvestigationNode::POSITION_LIMIT, the range every route takes for a node's position.
+     * applyLayout() refuses a layout that does not fit (422, nothing moved): its positions were
+     * stored past that range, so the routes then refused or skipped those nodes' moves (W4-20).
+     * NAN and INF are off the canvas too.
+     *
+     * @param array<array-key, Position> $positions
+     */
+    public function withinCanvas(array $positions): bool
+    {
+        $limit = InvestigationNode::POSITION_LIMIT;
+        foreach ($positions as $position) {
+            // negated: a comparison with NAN is false, so NAN is off the canvas
+            if (! (abs($position['x']) <= $limit && abs($position['y']) <= $limit)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     /**
      * The validation rules of calculateLayout()'s options, as applyLayout() checks the request's

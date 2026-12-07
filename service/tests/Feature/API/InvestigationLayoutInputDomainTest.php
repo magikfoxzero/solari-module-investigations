@@ -21,7 +21,8 @@ use Tests\TestCase;
  *    became INF, so the positions could not be encoded (a 500), and a large one gave positions past
  *    investigation_nodes.x / y (decimal(10,2): a database error on MySQL, a 500; stored on SQLite).
  *    Each option now has its range (LayoutService::optionRules()); in range, every layout places
- *    every node and stores what it answers.
+ *    every node and stores what it answers. Since W4-20 (INVEST-2, 2026-12-06) the options are
+ *    padding and spacing; the ones nothing read are ignored like any unknown field.
  *  - POST /{id}/nodes (and its restore of a removed node) took any number for x and y, while
  *    updateNode(), updateNodePositions() and bulk take -100000..100000: the same range now.
  */
@@ -91,12 +92,12 @@ class InvestigationLayoutInputDomainTest extends TestCase
         $before = $this->stored();
         $url = "/api/investigations/{$this->investigation->record_id}/layout";
         $cases = [];
-        foreach (['padding', 'node_width', 'node_height', 'spacing', 'min_gap', 'canvas_width', 'canvas_height'] as $option) {
-            foreach (['1e400', '-1e400', '1e7', '-1e7'] as $value) {
+        foreach (['padding', 'spacing'] as $option) {
+            foreach (['1e400', '-1e400', '1e7', '-1e7', 'abc'] as $value) {
                 $cases[] = [$option, $value];
             }
         }
-        $cases = [...$cases, ['node_width', 49], ['node_width', 801], ['node_height', 29], ['node_height', 601], ['padding', -1], ['spacing', 2001]];
+        $cases = [...$cases, ['padding', -1], ['padding', 10001], ['spacing', -1], ['spacing', 2001]];
         foreach ($cases as [$option, $value]) {
             foreach (['grid', 'timeline', 'hierarchical'] as $type) {
                 $this->as()->postJson($url, ['layout_type' => $type, $option => $value])
@@ -106,14 +107,43 @@ class InvestigationLayoutInputDomainTest extends TestCase
         $this->assertSame($before, $this->stored(), 'nothing moved');
     }
 
+    /**
+     * The options nothing read are gone (owner's answer W4-20; INVEST-2, 2026-12-06): min_gap,
+     * canvas_width and canvas_height were taken (and range-checked) but no layout read them, and
+     * node_width / node_height went once every layout spaces nodes by their stored sizes. Sent
+     * now, they are ignored like any field the module's routes do not know - whatever their value
+     * ("1e400" was a 422) - and the layout is the one without them.
+     */
+    public function test_options_nothing_reads_are_ignored(): void
+    {
+        $url = "/api/investigations/{$this->investigation->record_id}/layout";
+        foreach ((new LayoutService())->getValidLayoutTypes() as $type) {
+            $plain = $this->as()->postJson($url, ['layout_type' => $type, 'spacing' => 40]);
+            $plain->assertStatus(200);
+            $stored = $this->stored();
+            foreach (['1e400', '-1e400', 5, 'abc', [1, 2]] as $value) {
+                $response = $this->as()->postJson($url, [
+                    'layout_type' => $type, 'spacing' => 40, 'node_width' => $value, 'node_height' => $value,
+                    'min_gap' => $value, 'canvas_width' => $value, 'canvas_height' => $value,
+                ]);
+                $response->assertStatus(200);
+                $this->assertSame($plain->json('result.layout.positions'), $response->json('result.layout.positions'), "{$type} with the unread options at ".json_encode($value));
+                $this->assertSame($stored, $this->stored(), "{$type}: the same positions stored");
+            }
+        }
+    }
+
     public function test_every_layout_places_every_node_and_stores_what_it_answers_with_options_at_their_ends(): void
     {
         $url = "/api/investigations/{$this->investigation->record_id}/layout";
         $ends = [
-            ['padding' => 10000, 'node_width' => 800, 'node_height' => 600, 'spacing' => 2000],
-            ['padding' => 0, 'node_width' => 50, 'node_height' => 30, 'spacing' => 0],
+            ['padding' => 10000, 'spacing' => 2000],
+            ['padding' => 0, 'spacing' => 0],
             [],
         ];
+        // each node its stored size, the API's largest and smallest among them
+        InvestigationNode::where('record_id', $this->nodes[0]->record_id)->update(['width' => 800, 'height' => 600]);
+        InvestigationNode::where('record_id', $this->nodes[1]->record_id)->update(['width' => 50, 'height' => 30]);
         foreach ((new LayoutService())->getValidLayoutTypes() as $type) {
             foreach ($ends as $options) {
                 $response = $this->as()->postJson($url, ['layout_type' => $type, ...$options]);

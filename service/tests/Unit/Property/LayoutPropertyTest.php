@@ -11,20 +11,22 @@ use Tests\Unit\Property\Support\SeededRandom;
 /**
  * LayoutService's math for every layout type (INVS-03, verification/coverage/investigations.md),
  * over generated canvases: one node, no connections, every node in one spot, self-loops, duplicate
- * and reversed connections, disconnected components, stored sizes from 0 to the API's 800 x 600,
- * options in the range applyLayout() takes (LayoutService::optionRules()).
+ * and reversed connections, disconnected components, stored sizes from 0 to the API's 800 x 600
+ * (mixed on one canvas; sometimes none: 200 x 100), options in the range applyLayout() takes
+ * (LayoutService::optionRules(): padding and spacing).
  *
  *  - every node gets exactly one position, and nothing else does (also with connections whose end
  *    is not a node on the canvas: before 2026-12-02 the hierarchical and radial layouts placed such
  *    an end as a node of its own);
  *  - every coordinate is a finite float a decimal(10,2) column stores (|v| < 1e8);
- *  - force-directed: every two nodes keep enforceMinimumGap()'s gap (50) on one axis at least,
- *    with each node's own stored size (to the 0.01 the positions are rounded to);
- *  - grid, timeline, hierarchical: nodes no larger than the node_width x node_height cell keep the
- *    gap the code builds in, max(30, spacing);
- *  - radial: nodes of the size it assumes (200 x 100) keep its 30 px gap (before 2026-12-02 rings
- *    were 160 px apart for 200 px wide nodes: overlapping at 3 and 9 o'clock, and a ring pushed out
- *    by its node count landed on the next one);
+ *  - every layout keeps its gap with each node's own stored size (owner's answer W4-20; INVEST-2,
+ *    2026-12-06): force-directed enforceMinimumGap()'s 50 (to the 0.01 the positions are rounded
+ *    to); grid, timeline and hierarchical max(30, spacing); radial 30. Grid, timeline and
+ *    hierarchical sized every cell by the node_width x node_height options and radial took every
+ *    node as 200 x 100, so a larger node overlapped its neighbours (before 2026-12-02 radial's
+ *    rings were also 160 px apart for 200 px wide nodes);
+ *  - every position is on the canvas (x and y within +-100000) for canvases of up to 200 nodes
+ *    in each layout's stated domain (W4-20; the timeline passed it from about 334 default nodes);
  *  - deterministic: the same canvas gives the same positions, whatever mt_rand's state (the
  *    force-directed layout draws from mt_rand only when two nodes coincide within 0.01 px);
  *  - freeform / preservePositions() changes nothing;
@@ -35,11 +37,15 @@ class LayoutPropertyTest extends TestCase
     /** decimal(10,2): the largest magnitude investigation_nodes.x / y store */
     private const STORABLE = 99999999.99;
 
+    /** the canvas: a node's x and y within +-100000 (InvestigationNode::POSITION_LIMIT, W4-20) */
+    private const CANVAS = 100000.0;
+
+    /** the size a node without a stored one counts as (the columns' defaults) */
+    private const DEFAULT_SIZE = [200.0, 100.0];
+
     /** the option ranges applyLayout() takes (LayoutService::optionRules()) */
     private const OPTION_RANGES = [
         'padding' => [0.0, 10000.0],
-        'node_width' => [50.0, 800.0],
-        'node_height' => [30.0, 600.0],
         'spacing' => [0.0, 2000.0],
     ];
 
@@ -88,47 +94,127 @@ class LayoutPropertyTest extends TestCase
         for ($i = 0; $i < $iterations; $i++) {
             $canvas = $this->canvas($r, $i, maxNodes: 24);
             $positions = $this->layout->calculateLayout(Investigation::LAYOUT_FORCE, $canvas['nodes'], $canvas['connections'], $canvas['options']);
-            $default = [$canvas['options']['node_width'] ?? 200.0, $canvas['options']['node_height'] ?? 100.0];
-            $pairs += $this->assertGap($positions, $canvas['nodes'], $default, 50.0, 0.011, "force-directed, iteration {$i} (seed {$r->seed})");
+            $pairs += $this->assertGap($positions, $canvas['nodes'], self::DEFAULT_SIZE, 50.0, 0.011, "force-directed, iteration {$i} (seed {$r->seed})");
         }
         $this->assertGreaterThan($iterations, $pairs, 'non-vacuous: pairs were compared');
     }
 
-    public function test_grid_timeline_and_hierarchical_keep_their_gap_for_nodes_of_the_cell_size(): void
+    /**
+     * Grid, timeline and hierarchical keep max(30, spacing) between every two nodes with each
+     * node's own stored size, mixed on one canvas (W4-20: every cell was node_width x node_height).
+     * Fixed first, so it holds by construction at normal iterations: one large node among small
+     * ones (its row and column neighbours, its level, the next node in the row).
+     */
+    public function test_grid_timeline_and_hierarchical_keep_their_gap_with_each_nodes_stored_size(): void
     {
         $r = SeededRandom::fromEnvironment(4);
         $iterations = SeededRandom::iterations(100);
         foreach ([Investigation::LAYOUT_GRID, Investigation::LAYOUT_TIMELINE, Investigation::LAYOUT_HIERARCHICAL] as $type) {
+            // non-vacuous by construction: the fixed case has three sizes
+            [$nodes, $connections] = $this->star(8, 1, ['spoke-0-1' => [800.0, 600.0], 'center' => [50.0, 30.0]]);
+            $this->assertSame(3, $this->sizeCount($nodes));
+            $positions = $this->layout->calculateLayout($type, $nodes, $connections);
+            $this->assertGap($positions, $nodes, self::DEFAULT_SIZE, 100.0, 1e-6, "{$type}, one 800 x 600 node in a star of 8");
             for ($i = 0; $i < $iterations; $i++) {
-                $canvas = $this->canvas($r, $i, maxNodes: 40, fitCell: true);
+                $canvas = $this->canvas($r, $i, maxNodes: 40);
                 $positions = $this->layout->calculateLayout($type, $canvas['nodes'], $canvas['connections'], $canvas['options']);
-                $cell = [$canvas['options']['node_width'] ?? 200.0, $canvas['options']['node_height'] ?? 100.0];
-                $this->assertGap($positions, $canvas['nodes'], $cell, max(30.0, $canvas['options']['spacing'] ?? 100.0), 1e-6,
+                $this->assertGap($positions, $canvas['nodes'], self::DEFAULT_SIZE, max(30.0, $canvas['options']['spacing'] ?? 100.0), 1e-6,
                     "{$type}, iteration {$i} (seed {$r->seed})");
             }
         }
     }
 
-    public function test_radial_keeps_its_gap_for_nodes_of_the_size_it_assumes(): void
+    /**
+     * Radial keeps its 30 px with each node's own stored size (W4-20: it took every node as
+     * 200 x 100), mixed on one canvas. Fixed first: the stars that overlapped before 2026-12-02 (a
+     * star whose spokes each have a leaf: two rings at one angle; two rings of 13, both pushed to
+     * the radius their count needs), with one 800 x 600 node in a ring and as the centre.
+     */
+    public function test_radial_keeps_its_gap_with_each_nodes_stored_size(): void
     {
         $r = SeededRandom::fromEnvironment(5);
         $iterations = SeededRandom::iterations(100);
-        $rings = 0;
+        $mixed = 0;
+        foreach ([[4, 1], [8, 1], [13, 1], [30, 2], [4, 2], [13, 2]] as [$spokes, $depth]) {
+            foreach ([[], ['spoke-0-1' => [800.0, 600.0]], ['center' => [800.0, 600.0], "spoke-1-{$depth}" => [50.0, 30.0]]] as $sizes) {
+                [$nodes, $connections] = $this->star($spokes, $depth, $sizes);
+                $positions = $this->layout->calculateLayout(Investigation::LAYOUT_RADIAL, $nodes, $connections);
+                $this->assertGap($positions, $nodes, self::DEFAULT_SIZE, 30.0, 1e-6,
+                    "radial star of {$spokes} spokes, {$depth} deep, sizes ".SeededRandom::show($sizes));
+                $mixed += $this->sizeCount($nodes) > 1 ? 1 : 0;
+            }
+        }
+        // non-vacuous by construction: twelve of the fixed stars have rings of mixed sizes
+        $this->assertSame(12, $mixed);
         for ($i = 0; $i < $iterations; $i++) {
             $canvas = $this->canvas($r, $i, maxNodes: 60);
-            $nodes = array_map(fn (array $n): array => ['record_id' => $n['record_id'], 'width' => 200.0, 'height' => 100.0], $canvas['nodes']);
-            $positions = $this->layout->calculateLayout(Investigation::LAYOUT_RADIAL, $nodes, $canvas['connections'], $canvas['options']);
-            $this->assertGap($positions, $nodes, [200.0, 100.0], 30.0, 1e-6, "radial, iteration {$i} (seed {$r->seed})");
-            $rings += count($nodes) > 2 ? 1 : 0;
+            $positions = $this->layout->calculateLayout(Investigation::LAYOUT_RADIAL, $canvas['nodes'], $canvas['connections'], $canvas['options']);
+            $this->assertGap($positions, $canvas['nodes'], self::DEFAULT_SIZE, 30.0, 1e-6, "radial, iteration {$i} (seed {$r->seed})");
         }
-        // the cases that overlapped: a star whose spokes each have a leaf (two rings at one angle),
-        // and two rings of 13 (both pushed to the radius their count needs)
-        foreach ([[4, 1], [8, 1], [13, 1], [30, 2]] as [$spokes, $depth]) {
-            [$nodes, $connections] = $this->star($spokes, $depth);
-            $positions = $this->layout->calculateLayout(Investigation::LAYOUT_RADIAL, $nodes, $connections);
-            $this->assertGap($positions, $nodes, [200.0, 100.0], 30.0, 1e-6, "radial star of {$spokes} spokes, {$depth} deep");
+    }
+
+    /**
+     * Every position a layout gives is on the canvas, x and y within +-100000 (W4-20;
+     * InvestigationNode::POSITION_LIMIT, the range every route takes for a node's position; a
+     * layout that does not fit is refused by applyLayout(), InvestigationCanvasBoundsTest), for
+     * canvases of up to 200 nodes (force-directed's cap, INVS-09) in the domain each layout is
+     * stated for:
+     *  - grid and timeline: any stored size the API allows (800 x 600) and any options in range (a
+     *    grid of 200 is 15 columns of at most 800 + 2000 from a padding of at most 10000; the
+     *    timeline's row wraps at the right edge: 32 nodes a row at worst, 7 rows of 600 + 2000);
+     *  - hierarchical: nodes no taller than 120 (the tallest entity type's default) with spacing up
+     *    to 100 (the default): at most 200 rows of 120 + 3 x 100 below a padding of 10000, each
+     *    row wrapped at the right edge;
+     *  - radial: nodes no larger than 200 x 120 (every entity type's default fits), any options:
+     *    a ring is at most hypot(230, 150) past the previous plus what its node count needs (under
+     *    69 per node), so every radius stays under 70,000 around a centre within 10,600 of the
+     *    origin;
+     *  - force-directed: canvases of 200 nodes of any size (no bound proved: its sweep could line
+     *    nodes up; applyLayout() refuses a result off the canvas).
+     * Fixed first, at 200 nodes and each domain's largest sizes and options: a chain (one node per
+     * level / ring), a star (one wide level / ring), nodes without connections (radial's last
+     * ring); then generated canvases growing to 200 nodes.
+     */
+    public function test_every_position_is_on_the_canvas_for_canvases_of_up_to_200_nodes(): void
+    {
+        $r = SeededRandom::fromEnvironment(10);
+        $domains = [
+            Investigation::LAYOUT_GRID => [800.0, 600.0, 2000.0],
+            Investigation::LAYOUT_TIMELINE => [800.0, 600.0, 2000.0],
+            Investigation::LAYOUT_HIERARCHICAL => [800.0, 120.0, 100.0],
+            Investigation::LAYOUT_RADIAL => [200.0, 120.0, 2000.0],
+        ];
+        $iterations = SeededRandom::iterations(20);
+        $largest = 0;
+        foreach ($domains as $type => [$maxWidth, $maxHeight, $maxSpacing]) {
+            $options = ['padding' => 10000.0, 'spacing' => $maxSpacing];
+            foreach (['chain', 'star', 'none'] as $shape) {
+                [$nodes, $connections] = $this->shaped($shape, 200, $maxWidth, $maxHeight);
+                $positions = $this->layout->calculateLayout($type, $nodes, $connections, $options);
+                $this->assertOnCanvas($positions, count($nodes), "{$type}, a {$shape} of 200 nodes of {$maxWidth} x {$maxHeight}, options ".SeededRandom::show($options));
+                $largest++;
+            }
+            for ($i = 0; $i < $iterations; $i++) {
+                $canvas = $this->canvas($r, $i, maxNodes: 200, maxSize: [$maxWidth, $maxHeight], maxSpacing: $maxSpacing,
+                    exactly: $i === 0 ? 200 : $r->int(1, min(200, 10 + intdiv(($i + 1) * 200, $iterations))));
+                $positions = $this->layout->calculateLayout($type, $canvas['nodes'], $canvas['connections'], $canvas['options']);
+                $this->assertOnCanvas($positions, count($canvas['nodes']), "{$type}, iteration {$i} (seed {$r->seed}), ".count($canvas['nodes']).' nodes, options '.SeededRandom::show($canvas['options']));
+            }
         }
-        $this->assertGreaterThan($iterations / 2, $rings, 'non-vacuous: rings were laid out');
+        // force-directed at its cap, any sizes (about a second each): a star and a chain of 200
+        // nodes of 800 x 600, and in deep mode four generated canvases of 200
+        foreach (['star', 'chain'] as $shape) {
+            [$nodes, $connections] = $this->shaped($shape, 200, 800.0, 600.0);
+            $positions = $this->layout->calculateLayout(Investigation::LAYOUT_FORCE, $nodes, $connections);
+            $this->assertOnCanvas($positions, 200, "force-directed, a {$shape} of 200 nodes of 800 x 600");
+            $largest++;
+        }
+        for ($i = 0; $i < (SeededRandom::deep() ? 4 : 0); $i++) {
+            $canvas = $this->canvas($r, 1000, maxNodes: 200, exactly: 200);
+            $positions = $this->layout->calculateLayout(Investigation::LAYOUT_FORCE, $canvas['nodes'], $canvas['connections'], $canvas['options']);
+            $this->assertOnCanvas($positions, 200, "force-directed, generated canvas {$i} (seed {$r->seed})");
+        }
+        $this->assertSame(14, $largest, 'non-vacuous: every layout took the largest canvases of its domain');
     }
 
     public function test_every_layout_is_deterministic(): void
@@ -214,29 +300,84 @@ class LayoutPropertyTest extends TestCase
     }
 
     /**
-     * Large canvases, every layout (no node cap exists; force-directed is O(400 n^2), so it gets
-     * the largest size that stays in seconds): the same properties.
+     * Large canvases, every layout (force-directed is capped at 200 nodes and O(400 n^2), so it
+     * gets the largest size that stays in seconds): the same properties, each node's own stored
+     * size (the gap at the first size: it compares every pair). Past 200 nodes a layout may not
+     * fit the canvas (applyLayout() refuses it); its positions are still storable.
      */
     public function test_huge_canvases(): void
     {
         $r = SeededRandom::fromEnvironment(9);
         $sizes = SeededRandom::deep() ? [1000, 2000] : [400, 1000];
-        foreach ($sizes as $n) {
-            $canvas = $this->canvas($r, 1000, maxNodes: $n, exactly: $n, fitCell: true);
+        foreach ($sizes as $k => $n) {
+            $canvas = $this->canvas($r, 1000, maxNodes: $n, exactly: $n);
             foreach ([Investigation::LAYOUT_GRID, Investigation::LAYOUT_TIMELINE, Investigation::LAYOUT_HIERARCHICAL, Investigation::LAYOUT_RADIAL, Investigation::LAYOUT_FREEFORM] as $type) {
                 $positions = $this->layout->calculateLayout($type, $canvas['nodes'], $canvas['connections'], $canvas['options']);
                 $this->assertOnePositionPerNode($positions, $canvas, "{$type}, {$n} nodes");
+                if ($k === 0 && $type !== Investigation::LAYOUT_FREEFORM) {
+                    $gap = $type === Investigation::LAYOUT_RADIAL ? 30.0 : max(30.0, $canvas['options']['spacing'] ?? 100.0);
+                    $this->assertGap($positions, $canvas['nodes'], self::DEFAULT_SIZE, $gap, 1e-6, "{$type}, {$n} nodes");
+                }
             }
             [$nodes, $connections] = $this->star(intdiv($n, 4), 3);
             $positions = $this->layout->calculateLayout(Investigation::LAYOUT_RADIAL, $nodes, $connections);
-            $this->assertGap($positions, $nodes, [200.0, 100.0], 30.0, 1e-6, "radial star of ".intdiv($n, 4).' spokes, 3 deep');
+            $this->assertGap($positions, $nodes, self::DEFAULT_SIZE, 30.0, 1e-6, "radial star of ".intdiv($n, 4).' spokes, 3 deep');
         }
         $n = SeededRandom::deep() ? 120 : 70;
         $canvas = $this->canvas($r, 1000, maxNodes: $n, exactly: $n);
         $positions = $this->layout->calculateLayout(Investigation::LAYOUT_FORCE, $canvas['nodes'], $canvas['connections'], $canvas['options']);
         $this->assertOnePositionPerNode($positions, $canvas, "force-directed, {$n} nodes");
-        $this->assertGap($positions, $canvas['nodes'], [$canvas['options']['node_width'] ?? 200.0, $canvas['options']['node_height'] ?? 100.0], 50.0, 0.011,
-            "force-directed, {$n} nodes");
+        $this->assertGap($positions, $canvas['nodes'], self::DEFAULT_SIZE, 50.0, 0.011, "force-directed, {$n} nodes");
+    }
+
+    /**
+     * Every position within the canvas (x and y within +-100000), and one for each of the $count
+     * nodes.
+     *
+     * @param  array<array-key, array{x: float, y: float}>  $positions
+     */
+    private function assertOnCanvas(array $positions, int $count, string $context): void
+    {
+        $this->assertCount($count, $positions, $context);
+        foreach ($positions as $id => $position) {
+            $this->assertTrue(abs($position['x']) <= self::CANVAS && abs($position['y']) <= self::CANVAS,
+                "{$id} at ".SeededRandom::show($position).' is off the canvas (x and y within +-100000): '.$context);
+        }
+    }
+
+    /**
+     * How many different stored sizes the nodes have (a node without one: the default).
+     *
+     * @param  list<array<string, mixed>>  $nodes
+     */
+    private function sizeCount(array $nodes): int
+    {
+        $sizes = [];
+        foreach ($nodes as $node) {
+            $sizes[SeededRandom::show([$node['width'] ?? self::DEFAULT_SIZE[0], $node['height'] ?? self::DEFAULT_SIZE[1]])] = true;
+        }
+
+        return count($sizes);
+    }
+
+    /**
+     * $n nodes of $width x $height: a chain (each connected to the next), a star (the first to
+     * every other) or none connected.
+     *
+     * @return array{list<array{record_id: string, width: float, height: float}>, list<array{from_node_id: string, to_node_id: string}>}
+     */
+    private function shaped(string $shape, int $n, float $width, float $height): array
+    {
+        $nodes = [];
+        $connections = [];
+        for ($k = 0; $k < $n; $k++) {
+            $nodes[] = ['record_id' => "n{$k}", 'width' => $width, 'height' => $height];
+            if ($k > 0 && $shape !== 'none') {
+                $connections[] = ['from_node_id' => $shape === 'chain' ? 'n'.($k - 1) : 'n0', 'to_node_id' => "n{$k}"];
+            }
+        }
+
+        return [$nodes, $connections];
     }
 
     /**
@@ -295,19 +436,21 @@ class LayoutPropertyTest extends TestCase
 
     /**
      * A generated canvas as applyLayout() hands it over: each node's id, position and size (floats,
-     * as the model casts them; sometimes missing), each connection's ends.
+     * as the model casts them; sometimes missing: 200 x 100), each connection's ends. Sizes up to
+     * the API's 800 x 600, or up to $maxSize; spacing up to $maxSpacing.
      *
+     * @param  array{float, float}|null  $maxSize
      * @return array{nodes: list<array<string, mixed>>, connections: list<array{from_node_id: string, to_node_id: string}>, options: array<string, float>}
      */
-    private function canvas(SeededRandom $r, int $iteration, int $maxNodes, bool $dangling = false, bool $fitCell = false, ?int $exactly = null): array
+    private function canvas(SeededRandom $r, int $iteration, int $maxNodes, bool $dangling = false, ?int $exactly = null, ?array $maxSize = null, float $maxSpacing = 2000.0): array
     {
         $options = [];
         foreach (self::OPTION_RANGES as $name => [$min, $max]) {
             if ($r->chance(40)) {
-                $options[$name] = $r->float($min, $max);
+                $options[$name] = $r->float($min, $name === 'spacing' ? min($max, $maxSpacing) : $max);
             }
         }
-        $cell = [$options['node_width'] ?? 200.0, $options['node_height'] ?? 100.0];
+        [$maxWidth, $maxHeight] = $maxSize ?? [800.0, 600.0];
 
         $n = $exactly ?? match (true) {
             $r->chance(12) => 1,
@@ -327,12 +470,9 @@ class LayoutPropertyTest extends TestCase
                 $node['x'] = $r->float(-100000, 100000);
                 $node['y'] = $r->float(-100000, 100000);
             }
-            if ($fitCell) {
-                $node['width'] = $r->float(min(50.0, $cell[0]), $cell[0]);
-                $node['height'] = $r->float(min(30.0, $cell[1]), $cell[1]);
-            } elseif (! $r->chance(15)) {
-                $node['width'] = $r->chance(5) ? 0.0 : $r->float(50, 800);
-                $node['height'] = $r->chance(5) ? 0.0 : $r->float(30, 600);
+            if (! $r->chance(15)) {
+                $node['width'] = $r->chance(5) ? 0.0 : $r->float(min(50.0, $maxWidth), $maxWidth);
+                $node['height'] = $r->chance(5) ? 0.0 : $r->float(min(30.0, $maxHeight), $maxHeight);
             }
             $nodes[] = $node;
         }
@@ -419,19 +559,22 @@ class LayoutPropertyTest extends TestCase
 
     /**
      * A star of $spokes spokes, each a chain of $depth nodes from the centre: ring k of the radial
-     * layout holds $spokes nodes at the same angles as ring k - 1.
+     * layout holds $spokes nodes at the same angles as ring k - 1. Nodes 200 x 100, but those
+     * named in $sizes.
      *
+     * @param  array<string, array{float, float}>  $sizes
      * @return array{list<array{record_id: string, width: float, height: float}>, list<array{from_node_id: string, to_node_id: string}>}
      */
-    private function star(int $spokes, int $depth): array
+    private function star(int $spokes, int $depth, array $sizes = []): array
     {
-        $nodes = [['record_id' => 'center', 'width' => 200.0, 'height' => 100.0]];
+        $size = fn (string $id): array => $sizes[$id] ?? self::DEFAULT_SIZE;
+        $nodes = [['record_id' => 'center', 'width' => $size('center')[0], 'height' => $size('center')[1]]];
         $connections = [];
         for ($s = 0; $s < $spokes; $s++) {
             $previous = 'center';
             for ($d = 1; $d <= $depth; $d++) {
                 $id = "spoke-{$s}-{$d}";
-                $nodes[] = ['record_id' => $id, 'width' => 200.0, 'height' => 100.0];
+                $nodes[] = ['record_id' => $id, 'width' => $size($id)[0], 'height' => $size($id)[1]];
                 $connections[] = ['from_node_id' => $previous, 'to_node_id' => $id];
                 $previous = $id;
             }

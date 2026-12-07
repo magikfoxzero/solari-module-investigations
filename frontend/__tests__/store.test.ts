@@ -902,6 +902,31 @@ describe('investigationsStore', () => {
     });
   });
 
+  // The pan the API saves (InvestigationsPlugin::PAN_LIMIT, owner's answer 2026-12-06): every pan
+  // that shows the canvas lies within 4 * (100000 + 800) + 10000 = 413200; panning was unbounded,
+  // so a view past what the API takes could not be saved
+  describe('setViewport bounds', () => {
+    it('keeps every pan that shows the canvas and clamps to the pan the API saves', async () => {
+      useInvestigationsStore.setState({ currentInvestigation: makeInvestigation(), zoom: 4 });
+      vi.mocked(investigationsApi.updateCanvasState).mockResolvedValue({});
+      const { setViewport } = useInvestigationsStore.getState();
+
+      // a node at the right edge at zoom 4, and the left edge at the far side of a wide view
+      setViewport({ x: -403200, y: 410000 });
+      expect(useInvestigationsStore.getState().viewport).toEqual({ x: -403200, y: 410000 });
+
+      // the limit itself
+      setViewport({ x: 413200, y: -413200 });
+      expect(useInvestigationsStore.getState().viewport).toEqual({ x: 413200, y: -413200 });
+
+      // past it (a drag that went on), and a non-number: clamped, and saved as clamped
+      setViewport({ x: -900000, y: Number.NaN });
+      expect(useInvestigationsStore.getState().viewport).toEqual({ x: -413200, y: 0 });
+      await useInvestigationsStore.getState().saveCanvasState();
+      expect(investigationsApi.updateCanvasState).toHaveBeenLastCalledWith('inv-1', { zoom: 4, panX: -413200, panY: 0 });
+    });
+  });
+
   describe('applyLayout', () => {
     it('should apply layout and update node positions', async () => {
       const node1 = makeNode({ record_id: 'node-1', x: 0, y: 0 });
@@ -1165,24 +1190,47 @@ describe('investigationsStore', () => {
   });
 
   describe('updateNodePosition bounds', () => {
-    it('should clamp positions to bounds', () => {
-      useInvestigationsStore.setState({
-        nodes: [makeNode()],
-      });
+    // The canvas the API takes for a node's position (InvestigationNode::POSITION_LIMIT, W4-20):
+    // the SPA clamped to +-10000, so a node placed past 10000 (by a layout, another client) jumped
+    // back to 10000 when dragged
+    it('keeps every position the API takes and clamps to the same canvas', async () => {
+      vi.useFakeTimers();
+      try {
+        useInvestigationsStore.setState({
+          currentInvestigation: makeInvestigation(),
+          nodes: [makeNode()],
+        });
+        vi.mocked(investigationsApi.updateNodePositions).mockResolvedValue({ updated: 1 });
+        const { updateNodePosition } = useInvestigationsStore.getState();
 
-      const { updateNodePosition } = useInvestigationsStore.getState();
+        // inside the canvas, past the old 10000: kept, and sent as is
+        updateNodePosition('node-1', 50000, -99999.5);
+        expect(useInvestigationsStore.getState().nodes).toEqual([
+          expect.objectContaining({ x: 50000, y: -99999.5 }),
+        ]);
+        await vi.advanceTimersByTimeAsync(400);
+        expect(investigationsApi.updateNodePositions).toHaveBeenLastCalledWith('inv-1', [
+          expect.objectContaining({ node_id: 'node-1', x: 50000, y: -99999.5 }),
+        ]);
 
-      // Test exceeding max bounds
-      updateNodePosition('node-1', 20000, 20000);
-      expect(useInvestigationsStore.getState().nodes).toEqual([
-        expect.objectContaining({ x: 10000, y: 10000 }),
-      ]);
+        // at the edges: kept
+        updateNodePosition('node-1', 100000, -100000);
+        expect(useInvestigationsStore.getState().nodes).toEqual([
+          expect.objectContaining({ x: 100000, y: -100000 }),
+        ]);
 
-      // Test exceeding min bounds
-      updateNodePosition('node-1', -20000, -20000);
-      expect(useInvestigationsStore.getState().nodes).toEqual([
-        expect.objectContaining({ x: -10000, y: -10000 }),
-      ]);
+        // past them: clamped to the edge the API takes, never past it
+        updateNodePosition('node-1', 250000, -250000);
+        expect(useInvestigationsStore.getState().nodes).toEqual([
+          expect.objectContaining({ x: 100000, y: -100000 }),
+        ]);
+        await vi.advanceTimersByTimeAsync(400);
+        expect(investigationsApi.updateNodePositions).toHaveBeenLastCalledWith('inv-1', [
+          expect.objectContaining({ node_id: 'node-1', x: 100000, y: -100000 }),
+        ]);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it('should handle NaN positions', () => {
