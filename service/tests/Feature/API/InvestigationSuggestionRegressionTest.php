@@ -105,7 +105,7 @@ class InvestigationSuggestionRegressionTest extends TestCase
     /** @return list<array<string, mixed>> */
     private function analyze(IdentityUser $user): array
     {
-        $this->app['auth']->forgetGuards();
+        $this->forgetGuards();
         $response = $this->authenticateAs($user, $this->partition->record_id)
             ->postJson("/api/investigations/{$this->investigation->record_id}/ai/analyze-suggestions");
         $response->assertStatus(200);

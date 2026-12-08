@@ -133,7 +133,7 @@ class SuggestionNarrowingPropertyTest extends TestCase
             $context = "iteration {$i} (seed {$r->seed}), as {$viewer->username}";
             $base = "/api/investigations/{$investigation->record_id}/ai";
 
-            $this->app['auth']->forgetGuards();
+            $this->forgetGuards();
             $answers = $this->ai->answers;
             $response = $this->as($viewer)->postJson("{$base}/analyze-suggestions");
             $response->assertStatus(200);
@@ -153,7 +153,7 @@ class SuggestionNarrowingPropertyTest extends TestCase
                 }
                 $at = "{$context}, accepting suggestion {$s} ".SeededRandom::show($suggestion);
                 $before = $this->canvasSnapshot($investigation);
-                $this->app['auth']->forgetGuards();
+                $this->forgetGuards();
                 if (in_array($suggestion['type'], ['exact_duplicate', 'semantic_duplicate'], true)) {
                     [$keep, $drop] = [$suggestion['keepNode']['record_id'], $suggestion['duplicateNode']['record_id']];
                     $answer = $this->as($viewer)->postJson("{$base}/accept-duplicate", ['keepNodeId' => $keep, 'deleteNodeId' => $drop]);
@@ -237,7 +237,7 @@ class SuggestionNarrowingPropertyTest extends TestCase
                 $keep = $r->pick($live);
                 $drop = $r->pick(array_values(array_diff($live, [$keep])));
                 $context = "iteration {$i} (seed {$r->seed}), merging {$drop} into {$keep}: ".SeededRandom::show($before['connections']);
-                $this->app['auth']->forgetGuards();
+                $this->forgetGuards();
                 $answer = $this->as($this->owner)->postJson("/api/investigations/{$investigation->record_id}/ai/accept-duplicate",
                     ['keepNodeId' => $keep, 'deleteNodeId' => $drop]);
                 $answer->assertStatus(200);
@@ -375,7 +375,7 @@ class SuggestionNarrowingPropertyTest extends TestCase
         ];
         foreach ($r->shuffle($cases) as [$route, $body, $status]) {
             $before = $this->canvasSnapshot($investigation);
-            $this->app['auth']->forgetGuards();
+            $this->forgetGuards();
             $this->as($viewer)->postJson("{$base}/{$route}", $body)->assertStatus($status);
             $this->assertSame($before, $this->canvasSnapshot($investigation), "{$route} ".SeededRandom::show($body)." changed the canvas: {$context}");
         }

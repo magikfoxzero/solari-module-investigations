@@ -5,6 +5,8 @@ import { useAppsStore } from '@/store/appsStore';
 import type { LinkableEntityType } from '@/modules/investigations/types';
 import apiClient, { unwrapResponse } from '@/api/client';
 import type { ApiResponse } from '@/types/api.types';
+import { TagKindGroups, TagKindIcon } from '@/components/tags/TagKind';
+import { hasTagKind, tagKindFieldsOf, type TagKindFields } from '@/components/tags/tagKinds';
 
 // Import form modals for each entity type
 import { PersonFormModal } from '@/pages/apps/people';
@@ -27,7 +29,8 @@ interface EntitySearchPanelProps {
   onClose: () => void;
 }
 
-interface SearchResult {
+/** A tag also carries what its kind is read from (TagKindFields: TAGKIND-7). */
+interface SearchResult extends TagKindFields {
   record_id: string;
   entity_type: LinkableEntityType;
   label: string;
@@ -197,6 +200,8 @@ export function EntitySearchPanel({ isOpen, onClose }: EntitySearchPanelProps) {
                   entity_type: entityType,
                   label: (item.name || item.title || item.first_name || item.label || item.record_id) as string,
                   subtitle: item.description as string | undefined || item.email as string | undefined,
+                  // a tag's kind (TAGKIND-7): grouped and marked by it
+                  ...(entityType === 'tag' && hasTagKind(item) ? tagKindFieldsOf(item) : {}),
                 });
               }
             });
@@ -513,6 +518,54 @@ export function EntitySearchPanel({ isOpen, onClose }: EntitySearchPanelProps) {
     }
   };
 
+  // one search result; a tag marked with its kind (TAGKIND-7)
+  const renderResult = (result: SearchResult) => {
+    const config = ENTITY_CONFIG[result.entity_type];
+    const Icon = config.icon;
+    const isOnCanvas = existingEntityIds.has(result.record_id);
+    const isAdding = addingId === result.record_id;
+
+    return (
+      <div
+        key={`${result.entity_type}-${result.record_id}`}
+        className="p-3 hover:bg-space-800/50 flex items-center gap-3"
+      >
+        <div
+          className="flex-shrink-0 p-2 rounded-md"
+          style={{ backgroundColor: `${config.color}20` }}
+        >
+          <div style={{ color: config.color }}>
+            <Icon size={16} />
+          </div>
+        </div>
+        <div className="flex-1 min-w-0">
+          <p className="text-sm font-medium text-space-100 truncate flex items-center gap-1.5">
+            {result.entity_type === 'tag' && <TagKindIcon tag={result} size={12} className="text-space-300" />}
+            {String(result.label || '').replace(/<[^>]*>/g, '').slice(0, 200)}
+          </p>
+          <p className="text-xs text-space-400 capitalize">
+            {config.label}
+            {result.subtitle && ` - ${String(result.subtitle).replace(/<[^>]*>/g, '').slice(0, 100)}`}
+          </p>
+        </div>
+        <button
+          onClick={() => void handleAddEntity(result)}
+          disabled={isOnCanvas || isAdding}
+          className={`p-1.5 rounded transition-colors ${
+            isOnCanvas
+              ? 'bg-space-700 text-space-500 cursor-not-allowed'
+              : isAdding
+                ? 'bg-accent/50 text-white'
+                : 'bg-space-700 text-space-300 hover:bg-accent hover:text-white'
+          }`}
+          title={isOnCanvas ? 'Already on canvas' : 'Add to canvas'}
+        >
+          <Plus size={14} />
+        </button>
+      </div>
+    );
+  };
+
   if (!isOpen) return null;
 
   return (
@@ -622,53 +675,14 @@ export function EntitySearchPanel({ isOpen, onClose }: EntitySearchPanelProps) {
                       ? 'No entities found'
                       : 'Type to search or create new entities'}
                   </div>
+                ) : selectedType === 'tag' ? (
+                  // tags by kind: System, Shared in <partition>, Mine (TAGKIND-7)
+                  <div className="p-3">
+                    <TagKindGroups tags={results} renderTag={renderResult} />
+                  </div>
                 ) : (
                   <div className="divide-y divide-space-700">
-                    {results.map((result) => {
-                      const config = ENTITY_CONFIG[result.entity_type];
-                      const Icon = config.icon;
-                      const isOnCanvas = existingEntityIds.has(result.record_id);
-                      const isAdding = addingId === result.record_id;
-
-                      return (
-                        <div
-                          key={`${result.entity_type}-${result.record_id}`}
-                          className="p-3 hover:bg-space-800/50 flex items-center gap-3"
-                        >
-                          <div
-                            className="flex-shrink-0 p-2 rounded-md"
-                            style={{ backgroundColor: `${config.color}20` }}
-                          >
-                            <div style={{ color: config.color }}>
-                              <Icon size={16} />
-                            </div>
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <p className="text-sm font-medium text-space-100 truncate">
-                              {String(result.label || '').replace(/<[^>]*>/g, '').slice(0, 200)}
-                            </p>
-                            <p className="text-xs text-space-400 capitalize">
-                              {config.label}
-                              {result.subtitle && ` - ${String(result.subtitle).replace(/<[^>]*>/g, '').slice(0, 100)}`}
-                            </p>
-                          </div>
-                          <button
-                            onClick={() => void handleAddEntity(result)}
-                            disabled={isOnCanvas || isAdding}
-                            className={`p-1.5 rounded transition-colors ${
-                              isOnCanvas
-                                ? 'bg-space-700 text-space-500 cursor-not-allowed'
-                                : isAdding
-                                  ? 'bg-accent/50 text-white'
-                                  : 'bg-space-700 text-space-300 hover:bg-accent hover:text-white'
-                            }`}
-                            title={isOnCanvas ? 'Already on canvas' : 'Add to canvas'}
-                          >
-                            <Plus size={14} />
-                          </button>
-                        </div>
-                      );
-                    })}
+                    {results.map(result => renderResult(result))}
                   </div>
                 )}
               </div>

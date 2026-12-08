@@ -94,7 +94,7 @@ class MindMapApplyPropertyTest extends TestCase
             $context = "iteration {$i} (seed {$r->seed}), as {$viewer->username}: ".SeededRandom::show($map);
 
             $before = $this->snapshot($investigation);
-            $this->app['auth']->forgetGuards();
+            $this->forgetGuards();
             $response = $this->authenticateAs($viewer, $this->partition->record_id)
                 ->postJson("/api/investigations/{$investigation->record_id}/ai/apply-mindmap", $map);
             $this->assertContains($response->status(), [200, 422], "{$context}: ".$response->getContent());
