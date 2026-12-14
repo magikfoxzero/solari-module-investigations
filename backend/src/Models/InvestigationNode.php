@@ -286,8 +286,8 @@ class InvestigationNode extends Model
     protected function truncateLabel(string $label, int $maxLength = 50): string
     {
         $label = trim($label);
-        if (strlen($label) > $maxLength) {
-            return substr($label, 0, $maxLength - 3) . '...';
+        if (mb_strlen($label) > $maxLength) {
+            return mb_substr($label, 0, $maxLength - 3) . '...';
         }
         return $label;
     }

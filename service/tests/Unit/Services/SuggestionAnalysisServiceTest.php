@@ -376,6 +376,38 @@ class SuggestionAnalysisServiceTest extends TestCase
         );
     }
 
+    /**
+     * A node merged into itself is refused before anything changes: without the refusal every
+     * connection of the node finds itself as the existing one and is deleted, then the node.
+     * acceptDuplicateSuggestion() refuses it first (a 422), so only a direct call reaches this
+     * (MUT8-INV, 2026-12-08: no test did).
+     */
+    #[Test]
+    public function test_a_node_is_not_merged_into_itself(): void
+    {
+        $node = fn (string $id, string $entityId): InvestigationNode => InvestigationNode::create([
+            'record_id' => $id, 'investigation_id' => $this->investigation->record_id, 'entity_type' => 'person',
+            'entity_id' => $entityId, 'partition_id' => $this->partition->record_id, 'x' => 100, 'y' => 100,
+        ]);
+        $self = $node('merge-self-node', 'merge-self-person');
+        $other = $node('merge-self-other', 'merge-self-other-person');
+        $connection = InvestigationConnection::create([
+            'record_id' => 'merge-self-connection', 'investigation_id' => $this->investigation->record_id,
+            'from_node_id' => $self->record_id, 'to_node_id' => $other->record_id,
+            'relationship_type' => 'visited', 'partition_id' => $this->partition->record_id,
+        ]);
+
+        try {
+            $this->service->mergeNodes($this->investigation, $self->record_id, $self->record_id);
+            $this->fail('a node merged into itself was accepted');
+        } catch (\InvalidArgumentException $e) {
+            $this->assertSame('A node cannot be merged into itself', $e->getMessage());
+        }
+
+        $this->assertNotNull(InvestigationNode::find($self->record_id), 'the node is kept');
+        $this->assertNotNull(InvestigationConnection::find($connection->record_id), 'its connection is kept');
+    }
+
     #[Test]
     public function it_generates_unique_suggestion_ids()
     {

@@ -594,15 +594,19 @@ class SuggestionAnalysisService
             $content[] = $field($attribute);
         }
 
-        // Type-specific fields
+        // Type-specific fields, from each kind's own columns (owner, 2026-12-12: `address`,
+        // `occupation` and `organization` are no record's columns), an event's dates as their day
         $labelled = match ($type) {
-            'person' => ['' => 'full_name', 'Occupation: ' => 'occupation', 'Organization: ' => 'organization'],
-            'place' => ['Address: ' => 'address', 'City: ' => 'city'],
-            'event' => ['Date: ' => 'start_date', 'Location: ' => 'location'],
+            'person' => ['' => $field('full_name')],
+            'place' => ['Address: ' => $field('street_address'), 'Address line 2: ' => $field('street_address_2'),
+                'City: ' => $field('city'), 'State: ' => $field('state'), 'Postal code: ' => $field('postal_code'),
+                'Country: ' => $field('country')],
+            'event' => ['Start date: ' => EntityText::day($entity, 'start_date'), 'Start time: ' => $field('start_time'),
+                'End date: ' => EntityText::day($entity, 'end_date'), 'End time: ' => $field('end_time'),
+                'Location: ' => $field('location')],
             default => [],
         };
-        foreach ($labelled as $label => $attribute) {
-            $text = $field($attribute);
+        foreach ($labelled as $label => $text) {
             $content[] = $text === null ? null : $label.$text;
         }
 

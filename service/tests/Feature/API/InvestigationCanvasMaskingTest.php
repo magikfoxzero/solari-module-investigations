@@ -12,6 +12,7 @@ use NewSolari\Identity\Models\Permission;
 use NewSolari\Investigations\Models\Investigation;
 use NewSolari\Investigations\Models\InvestigationConnection;
 use NewSolari\Investigations\Models\InvestigationNode;
+use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
 
 /**
@@ -169,6 +170,52 @@ class InvestigationCanvasMaskingTest extends TestCase
         $this->assertCount(2, $export->json('result.investigations.0.connections'));
 
         $this->assertStringContainsString('bribery-channel', $this->as($this->owner)->getJson("/api/investigations/{$id}/graph")->getContent());
+    }
+
+    /**
+     * The search returns the cases as stored, unmasked, so it must never load their canvas:
+     * InvestigationsPlugin::getInvestigationsQuery() loads nodes and connections only when asked
+     * (MUT8-INV, 2026-12-08: a default of true there put the restricted node's notes in every
+     * search result, and no test noticed).
+     */
+    #[Test]
+    public function test_search_results_carry_no_nodes_or_connections(): void
+    {
+        $search = $this->as($this->collaborator)->getJson('/api/investigations/search?q=Shared');
+        $search->assertOk();
+        $this->assertSame([$this->investigation->record_id], collect($search->json('result.investigations'))->pluck('record_id')->all());
+        $this->assertArrayNotHasKey('nodes', $search->json('result.investigations.0'));
+        $this->assertArrayNotHasKey('connections', $search->json('result.investigations.0'));
+        $this->assertNoSecrets($search->getContent(), 'search');
+    }
+
+    /**
+     * A connection's drawing and relationship properties (visual_properties,
+     * relationship_properties) come with the graph, which draws them; show and the list send the
+     * connection's own fields only (InvestigationsController::maskedCanvas(), $withProperties).
+     */
+    #[Test]
+    public function test_only_the_graph_sends_the_connections_drawing_properties(): void
+    {
+        $id = $this->investigation->record_id;
+        $lists = [
+            'show' => $this->as($this->owner)->getJson("/api/investigations/{$id}")->assertOk()->json('result.investigation.connections'),
+            'index' => $this->as($this->owner)->getJson('/api/investigations?with_relations=1')->assertOk()->json('result.investigations.0.connections'),
+        ];
+        foreach ($lists as $where => $connections) {
+            $this->assertCount(2, $connections, $where);
+            foreach ($connections as $connection) {
+                $this->assertArrayNotHasKey('visual_properties', $connection, $where);
+                $this->assertArrayNotHasKey('relationship_properties', $connection, $where);
+            }
+        }
+
+        $graph = $this->as($this->owner)->getJson("/api/investigations/{$id}/graph")->assertOk()->json('result.connections');
+        $this->assertCount(2, $graph);
+        foreach ($graph as $connection) {
+            $this->assertArrayHasKey('visual_properties', $connection);
+            $this->assertArrayHasKey('relationship_properties', $connection);
+        }
     }
 
     public function test_existing_relationships_need_the_named_record_to_be_readable(): void

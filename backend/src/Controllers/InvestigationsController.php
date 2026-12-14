@@ -621,7 +621,7 @@ class InvestigationsController extends BaseController
 
             $data = ArrayShape::asObject($request->all(), DataOrigin::Input); // a JSON object (a list body: 422)
             $data['investigation_id'] = $investigationId;
-            $validated = $plugin->validateNodeData($data);
+            $validated = self::withoutNullDefaults($plugin->validateNodeData($data));
             $validated['partition_id'] = $investigation->partition_id;
 
             $node = InvestigationNode::create($validated);
@@ -699,7 +699,7 @@ class InvestigationsController extends BaseController
             }
 
             // Track if only position changed for more specific event
-            $validated = self::validatedFields($validator);
+            $validated = self::withoutNullDefaults(self::validatedFields($validator));
             $positionOnly = count(array_diff(array_keys($validated), ['x', 'y', 'z_index'])) === 0;
 
             $node->fill($validated);
@@ -2009,6 +2009,28 @@ class InvestigationsController extends BaseController
     private static function validatedFields(\Illuminate\Contracts\Validation\Validator $validator): array
     {
         return ArrayShape::asObject($validator->validated(), DataOrigin::Input);
+    }
+
+    /** A node's columns that are NOT NULL with a default (investigation_nodes), which the node rules take as null. */
+    private const NODE_FIELDS_WITH_DEFAULTS = ['x', 'y', 'width', 'height', 'z_index', 'is_pinned', 'is_collapsed'];
+
+    /**
+     * $validated without a null for a NODE_FIELDS_WITH_DEFAULTS field: such a null is "not sent", as
+     * the restore in storeNode() reads it (filled()): a new node gets the column's default, a changed
+     * one keeps its value. The INSERT or UPDATE of the null was a 500 (2026-12-12, INVS-26).
+     *
+     * @param  array<string, mixed>  $validated
+     * @return array<string, mixed>
+     */
+    private static function withoutNullDefaults(array $validated): array
+    {
+        foreach (self::NODE_FIELDS_WITH_DEFAULTS as $field) {
+            if (array_key_exists($field, $validated) && $validated[$field] === null) {
+                unset($validated[$field]);
+            }
+        }
+
+        return $validated;
     }
 
     /**

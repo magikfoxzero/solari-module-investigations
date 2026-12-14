@@ -848,21 +848,21 @@ class InvestigationAIController extends BaseController
     protected function extractEntityContent(BaseEntity $entity, string $entityType): string
     {
         $content = [];
-        $add = function (string $label, string $attribute) use ($entity, &$content): void {
-            $text = EntityText::of($entity, $attribute);
+        $add = function (string $label, ?string $text) use (&$content): void {
             if ($text !== null) {
-                $content[] = $label === '' ? $text : "{$label}: {$text}";
+                $content[] = "{$label}: {$text}";
             }
         };
+        $of = static fn (string $attribute): ?string => EntityText::of($entity, $attribute);
 
         // Common fields
-        $add('Name', 'name');
-        $add('Title', 'title');
-        $add('Description', 'description');
-        $add('Content', 'content');
-        $add('Notes', 'notes');
+        $add('Name', $of('name'));
+        $add('Title', $of('title'));
+        $add('Description', $of('description'));
+        $add('Content', $of('content'));
+        $add('Notes', $of('notes'));
 
-        // Type-specific fields
+        // Type-specific fields: each kind's own columns (the common fields above carry the rest)
         switch ($entityType) {
             case 'person':
                 $firstName = EntityText::of($entity, 'first_name');
@@ -870,48 +870,42 @@ class InvestigationAIController extends BaseController
                 if ($firstName !== null && $lastName !== null) {
                     $content[] = "Full Name: {$firstName} {$lastName}";
                 }
-                $add('Occupation', 'occupation');
-                $add('Bio', 'bio');
                 break;
 
             case 'place':
-                $add('Address', 'address');
-                $add('City', 'city');
+                $add('Address', $of('street_address'));
+                $add('Address line 2', $of('street_address_2'));
+                $add('City', $of('city'));
+                $add('State', $of('state'));
+                $add('Postal code', $of('postal_code'));
+                $add('Country', $of('country'));
                 break;
 
-            case 'event':
-                $add('Date', 'event_date');
-                $add('Location', 'location');
-                break;
-
-            case 'note':
-            case 'blocknote':
-                $add('', 'body');
+            case 'event': // the dates as their day, the times as stored
+                $add('Start date', EntityText::day($entity, 'start_date'));
+                $add('Start time', $of('start_time'));
+                $add('End date', EntityText::day($entity, 'end_date'));
+                $add('End time', $of('end_time'));
+                $add('Location', $of('location'));
                 break;
 
             case 'file':
-                $add('File', 'original_name');
-                $add('Type', 'file_type');
+                $add('File', $of('original_filename'));
+                $add('Type', $of('file_type'));
                 break;
 
             case 'hypothesis':
-                $add('Hypothesis', 'hypothesis');
-                $add('Evidence', 'evidence');
-                $add('Status', 'status');
-                break;
-
-            case 'motive':
-                $add('Motive', 'motive');
+                $add('Status', $of('status'));
                 break;
 
             case 'task':
-                $add('Status', 'status');
-                $add('Priority', 'priority');
-                $add('Due', 'due_date');
+                $add('Status', $of('status'));
+                $add('Priority', $of('priority'));
+                $add('Due', EntityText::day($entity, 'due_date'));
                 break;
         }
 
-        return implode("\n", array_filter($content));
+        return implode("\n", $content);
     }
 
     /**

@@ -8,6 +8,7 @@ use NewSolari\Identity\Models\IdentityPartition;
 use NewSolari\Identity\Models\IdentityUser;
 use NewSolari\Identity\Models\Permission;
 use NewSolari\Investigations\Models\Investigation;
+use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
 
 /**
@@ -175,5 +176,21 @@ class InvestigationCanvasStateTest extends TestCase
         // an update without a canvas state leaves it as it is
         $as->putJson($url, ['title' => 'Renamed'])->assertStatus(200);
         $this->assertEquals(['zoom' => 0.1, 'panX' => self::PAN, 'panY' => -self::PAN], $this->stored());
+    }
+
+    /**
+     * A canvas state of keys the rules do not know only is stored empty, not refused and not an
+     * error: the validated fields then hold no canvas_state at all
+     * (InvestigationsController::withCanvasState(); MUT8-INV, 2026-12-08).
+     */
+    #[Test]
+    public function test_a_canvas_state_of_unknown_keys_only_is_stored_empty(): void
+    {
+        $created = $this->authenticateAs($this->owner, $this->partition->record_id)
+            ->postJson('/api/investigations', ['title' => 'Unknown keys', 'canvas_state' => ['extra' => 'x', 'viewport' => ['x' => 1]]]);
+        $created->assertStatus(201);
+        $id = $created->json('result.investigation.record_id');
+        $this->assertIsString($id);
+        $this->assertSame([], Investigation::find($id)?->canvas_state);
     }
 }

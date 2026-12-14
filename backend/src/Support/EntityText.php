@@ -52,4 +52,16 @@ final class EntityText
 
         return $text === null || $text === '' || $text === '0' ? null : $text;
     }
+
+    /**
+     * A date-only column (a `date` cast: an event's start_date and end_date, a task's due_date) as
+     * its day, 'Y-m-d', for what the AI gets (owner, 2026-12-12): of() gives its midnight. Anything
+     * else as of().
+     */
+    public static function day(BaseEntity $entity, string $attribute): ?string
+    {
+        $value = isset($entity->{$attribute}) ? $entity->getAttribute($attribute) : null;
+
+        return $value instanceof \DateTimeInterface ? $value->format('Y-m-d') : self::of($entity, $attribute);
+    }
 }
