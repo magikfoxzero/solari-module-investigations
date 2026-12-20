@@ -291,13 +291,25 @@ class InvestigationsController extends BaseController
             $data = $this->withCanvasState(self::validatedFields($validator));
             $data['updated_by'] = $user->getRecordId();
 
-            $plugin->updateContainerItem($investigation, $data, $user);
-            $investigation->refresh(); // Reload to get updated values
+            // under the case's row lock (MetaAppBase::updateContainerItem() takes none): a case deleted since
+            // the read above is refused, nothing written; it was written into the deleted row (DECISIONS-8C)
+            DB::transaction(function () use ($plugin, $investigation, $data, $user): void {
+                $investigation->lockIfLive() ?? throw new \NewSolari\Core\Entity\RecordGoneException('Investigation not found');
+                $plugin->updateContainerItem($investigation, $data, $user);
+            });
+            // read back after the commit; gone since (deleted by another request, or purged): 404. refresh()
+            // found a deleted case (a 200 with it) and threw for a purged one (a 500)
+            $fresh = $investigation->freshIfLive();
+            if ($fresh === null) {
+                return $this->errorResponse('Investigation not found', 404);
+            }
 
             return $this->successResponse([
-                'investigation' => $investigation->toArray(),
+                'investigation' => $fresh->toArray(),
                 'message' => 'Investigation updated successfully',
             ]);
+        } catch (\NewSolari\Core\Entity\RecordGoneException) { // deleted before the write, refused at its lock: nothing written
+            return $this->errorResponse('Investigation not found', 404); // the body above, not the handler's (DECISIONS-8C)
         } catch (\Illuminate\Validation\ValidationException $e) {
             return $this->errorResponse('Validation failed', 422, ['errors' => $e->errors()]);
         } catch (HttpExceptionInterface|HttpResponseException|AuthenticationException|AuthorizationException|MalformedDataException $e) {
@@ -602,9 +614,9 @@ class InvestigationsController extends BaseController
                 NodeAdded::dispatch($existingNode, $user);
 
                 // Include display_label in response
-                $restoredNode = $existingNode->fresh();
+                $restoredNode = $existingNode->freshIfLive();
                 if ($restoredNode === null) {
-                    return $this->errorResponse('Node not found', 404); // deleted meanwhile
+                    return $this->errorResponse('Node not found', 404); // deleted (or purged) since the restore (DECISIONS-8C)
                 }
                 $nodeData = $restoredNode->toArray();
                 $nodeData['display_label'] = $restoredNode->display_label;

@@ -65,7 +65,8 @@ class LayoutTimelineRegressionTest extends TestCase
 
     /**
      * enforceMinimumGap() gave up after 100 passes: large nodes side by side were left closer than
-     * the gap. Forty nodes of 800 x 600 in one component.
+     * the gap. Forty nodes of 800 x 600 in one component: n0 linked to every other, and n1 to n2 too (no
+     * star, which regularShape() draws by geometry: the simulation draws it, and leaves them to the sweep).
      */
     public function test_force_directed_separates_large_nodes_whatever_the_passes_leave(): void
     {
@@ -77,6 +78,7 @@ class LayoutTimelineRegressionTest extends TestCase
                 $connections[] = ['from_node_id' => 'n0', 'to_node_id' => "n{$k}"];
             }
         }
+        $connections[] = ['from_node_id' => 'n1', 'to_node_id' => 'n2'];
         $positions = (new LayoutService())->calculateLayout(Investigation::LAYOUT_FORCE, $nodes, $connections);
         for ($a = 0; $a < 40; $a++) {
             for ($b = $a + 1; $b < 40; $b++) {

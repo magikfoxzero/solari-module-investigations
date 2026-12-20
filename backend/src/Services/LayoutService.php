@@ -15,7 +15,7 @@ use NewSolari\Investigations\Support\StoredNumber;
  * - Hierarchical: Tree structure based on connection depth
  * - Radial: Concentric circles from center node
  * - Timeline: Horizontal arrangement by date/order
- * - Force-directed: Physics simulation with spring forces
+ * - Force-directed: Physics simulation with spring forces (a star or a ring: by geometry)
  * - Freeform: Preserves existing positions
  *
  * Node arrays are our stored nodes (their x/y/width/height read with StoredNumber, a logged 500
@@ -532,27 +532,27 @@ class LayoutService
     /**
      * Calculate force-directed layout positions.
      * Uses Fruchterman-Reingold inspired physics simulation optimized for:
-     * 1. Evenly spaced web-like distribution
+     * 1. Evenly spaced web-like distribution (a star or a ring exactly: regularShape()'s geometry, see below)
      * 2. No node overlapping
      * 3. Minimal connection crossings
      * 4. Separate constellations for disconnected components
      *
-     * Each node keeps its stored size in the gap between two nodes (repulsion, enforceMinimumGap(),
-     * separateBySweep()); a node without one, and the area the simulation starts to spread a
-     * component over, count DEFAULT_NODE_WIDTH x DEFAULT_NODE_HEIGHT (it was the node_width /
-     * node_height options, which no longer exist).
-     *
+     * Each node keeps its stored size in the gap (repulsion, enforceMinimumGap(), separateBySweep());
+     * a node without one, and the simulation's start area, count DEFAULT_NODE_WIDTH x DEFAULT_NODE_HEIGHT
+     * (it was the node_width / node_height options, which no longer exist). The geometry is skipped when
+     * $byGeometry is false, or when the arranged drawing leaves the canvas (withinCanvas()): then every
+     * component as the simulation draws it, the drawing before D8C-E, so what fitted still fits.
      * @param list<LayoutNode> $nodes
      * @param list<LayoutConnection> $connections
      * @return array<string, Position>
      */
     public function calculateForceDirectedLayout(
         array $nodes,
-        array $connections
+        array $connections,
+        bool $byGeometry = true
     ): array {
         $positions = [];
         $nodeCount = count($nodes);
-
         if ($nodeCount === 0) {
             return $positions;
         }
@@ -579,26 +579,26 @@ class LayoutService
         // Find connected components using BFS
         $components = $this->findConnectedComponents($nodes, $adjacency);
 
-        // Lay out each component separately
+        // Lay out each component separately: a star or a ring by geometry, any other by the simulation
         $componentPositions = [];
         $componentBounds = [];
-
+        $geometric = []; // per component: regularShape()'s drawing, or null
         foreach ($components as $componentIndex => $componentNodeIds) {
             // Get nodes for this component
             $componentNodes = array_filter($nodes, function ($node) use ($componentNodeIds) {
-                return in_array($node['record_id'], $componentNodeIds);
+                return in_array($node['record_id'], $componentNodeIds, true); // strict: "1" is not "01"
             });
             $componentNodes = array_values($componentNodes);
 
             // Get connections within this component
             $componentConnections = array_filter($connections, function ($conn) use ($componentNodeIds) {
-                return in_array($conn['from_node_id'], $componentNodeIds)
-                    && in_array($conn['to_node_id'], $componentNodeIds);
+                return in_array($conn['from_node_id'], $componentNodeIds, true)
+                    && in_array($conn['to_node_id'], $componentNodeIds, true);
             });
             $componentConnections = array_values($componentConnections);
 
-            // Lay out this component
-            $compPositions = $this->layoutSingleComponent(
+            $geometric[$componentIndex] = $byGeometry ? $this->regularShape($componentNodes, $componentConnections, $nodeWidth, $nodeHeight, $minGap) : null;
+            $compPositions = $geometric[$componentIndex] ?? $this->layoutSingleComponent(
                 $componentNodes,
                 $componentConnections,
                 $nodeWidth,
@@ -637,8 +637,8 @@ class LayoutService
                 'y' => round($arrangedPositions[$id]['y'] + $offsetY, 2),
             ];
         }
-
-        return $positions;
+        $fits = array_filter($geometric) === [] || $this->withinCanvas($positions); // else as the docblock says
+        return $fits ? $positions : $this->calculateForceDirectedLayout($nodes, $connections, false);
     }
 
     /**
@@ -1360,5 +1360,110 @@ class LayoutService
     public function isValidLayoutType(string $layoutType): bool
     {
         return in_array($layoutType, $this->getValidLayoutTypes());
+    }
+
+    /**
+     * The force-directed layout's drawing of a component that is exactly a star or exactly a ring
+     * (owner, DECISIONS-8C item 9, 2026-12-13): placed by geometry, as the simulation did not draw
+     * every size evenly (stars of 10 or more leaves 31% to 40% off one spoke length, the hub up to
+     * 9.4 px off the middle; rings of 6, 7 and 9 or more records not regular, some with crossings;
+     * REVIEW8-INVFIX). Null for any other component: the simulation (layoutSingleComponent()) lays
+     * it out. (At the end of the class so that no line cited above it moves.)
+     *
+     * The links count as a simple graph: a pair linked twice, or both ways, is one link, and a
+     * record's link to itself is none (it pulls nothing in the simulation either).
+     * - A star: every record but one (the hub) has exactly one link, and there is at least one such
+     *   leaf; the component is connected, so each leaf is linked to the hub and to nothing else. Two
+     *   records linked to each other are no star (both have one link: no hub). The hub's centre in
+     *   the middle, the leaves' centres evenly on a circle around it: the first leaf listed at the
+     *   top (12 o'clock), the others clockwise in the order listed.
+     * - A ring: every record has exactly two links; connected, that is one cycle of at least three.
+     *   The centres a regular polygon in the ring's order: the first record listed at the top, then
+     *   clockwise towards its neighbour listed first.
+     *
+     * Spacing: with W x H the component's widest and tallest stored sizes (each at least 0) and
+     * S = hypot(W + 2 gap, H + 2 gap), every side of a ring is S long, and every spoke of a star is
+     * S long unless its leaves need a larger circle to stay S apart (from 7 leaves: the radius is
+     * S / (2 sin(pi / n)) for n leaves). Two records no larger than W x H whose centres are at least
+     * hypot(W + gap, H + gap) apart are the gap apart on one axis (closer on both axes is closer than
+     * that corner), so every two records keep the gap with a gap to spare, and enforceMinimumGap()
+     * would have nothing to do. S is about 361 for 200 x 100 records; the simulation's spokes were
+     * 336 to 366 and its rings' sides 327 to 337 where it drew them evenly (d8c-e/probe_scale.php).
+     * At force-directed's cap (MAX_NODES, 200) of 800 x 600 records the radius is under 36,300: alone, the
+     * component stays on the canvas; beside others it may not (calculateForceDirectedLayout() falls back).
+     *
+     * Each record is found by its place in the order listed (the walk round a ring compares places, not
+     * record ids, which PHP turns into integers when numeric); a record listed twice gets null.
+     *
+     * @param list<LayoutNode> $nodes the component's records
+     * @param list<LayoutConnection> $connections the component's links (both ends among $nodes)
+     * @return array<string, SizedPosition>|null
+     */
+    protected function regularShape(array $nodes, array $connections, float $nodeWidth, float $nodeHeight, float $minGap): ?array
+    {
+        $ids = [];
+        $place = [];
+        $sizes = [];
+        $linked = [];
+        $widest = 0.0;
+        $tallest = 0.0;
+        foreach ($nodes as $i => $node) {
+            $ids[$i] = $node['record_id'];
+            $place[$node['record_id']] = $i;
+            $sizes[$i] = $this->nodeSize($node, $nodeWidth, $nodeHeight);
+            $linked[$i] = [];
+            $widest = max($widest, $sizes[$i][0]);
+            $tallest = max($tallest, $sizes[$i][1]);
+        }
+        foreach ($connections as $conn) {
+            $from = $place[$conn['from_node_id']];
+            $to = $place[$conn['to_node_id']];
+            if ($from !== $to) {
+                $linked[$from][$to] = true;
+                $linked[$to][$from] = true;
+            }
+        }
+        $side = hypot($widest + 2 * $minGap, $tallest + 2 * $minGap);
+
+        $leaves = array_keys(array_filter($linked, fn (array $others): bool => count($others) === 1));
+        $hubs = array_keys(array_filter($linked, fn (array $others): bool => count($others) !== 1));
+        if (count($hubs) === 1 && $leaves !== []) {
+            $centre = $hubs[0];
+            $circle = $leaves;
+            // the spoke S, or more where neighbouring leaves (2r sin(pi / n) apart) need it
+            $radius = $side / min(1.0, 2 * sin(M_PI / count($circle)));
+        } elseif (array_filter($linked, fn (array $others): bool => count($others) !== 2) === []) {
+            $centre = null;
+            $circle = [0];
+            [$one, $other] = array_keys($linked[0]);
+            $next = min($one, $other); // clockwise towards the first record's neighbour listed first
+            while ($next !== 0) {
+                $circle[] = $next;
+                [$one, $other] = array_keys($linked[$next]);
+                $next = $one === $circle[count($circle) - 2] ? $other : $one; // the neighbour not just left
+            }
+            $radius = $side / (2 * sin(M_PI / count($circle)));
+        } else {
+            return null;
+        }
+
+        // centres around (0, 0); arrangeComponents() moves the component to its place
+        $positions = [];
+        if ($centre !== null) {
+            [$width, $height] = $sizes[$centre];
+            $positions[$ids[$centre]] = ['x' => -$width / 2, 'y' => -$height / 2, 'width' => $width, 'height' => $height];
+        }
+        foreach ($circle as $k => $i) {
+            $angle = -M_PI / 2 + 2 * M_PI * $k / count($circle);
+            [$width, $height] = $sizes[$i];
+            $positions[$ids[$i]] = [
+                'x' => $radius * cos($angle) - $width / 2,
+                'y' => $radius * sin($angle) - $height / 2,
+                'width' => $width,
+                'height' => $height,
+            ];
+        }
+
+        return count($positions) === count($nodes) ? $positions : null; // a record listed twice: the simulation
     }
 }
