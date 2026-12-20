@@ -497,7 +497,15 @@ class InvestigationsController extends BaseController
 
             // the body is a JSON object (a list body: 422)
             $validated = $plugin->validateCanvasStateData(ArrayShape::asObject($request->all(), DataOrigin::Input));
-            $investigation->updateCanvasState($validated);
+            // under the case's row lock, merged into the locked row's state: a case deleted since the read above is
+            // refused and nothing is written (the state went into the deleted row, a 200), and a state committed
+            // meanwhile is merged into, not overwritten by the earlier read's (D8C-R, DECISIONS-8C)
+            $investigation = DB::transaction(function () use ($investigation, $validated): Investigation {
+                $locked = $investigation->lockIfLive() ?? throw new HttpResponseException($this->errorResponse('Investigation not found', 404));
+                $locked->updateCanvasState($validated);
+
+                return $locked;
+            });
 
             // Broadcast canvas state updated event (the stored state: an object, as just merged)
             CanvasStateUpdated::dispatch($investigation, $user, ArrayShape::asObject($investigation->canvas_state ?? [], DataOrigin::Internal, 'canvas_state'));
@@ -714,8 +722,16 @@ class InvestigationsController extends BaseController
             $validated = self::withoutNullDefaults(self::validatedFields($validator));
             $positionOnly = count(array_diff(array_keys($validated), ['x', 'y', 'z_index'])) === 0;
 
-            $node->fill($validated);
-            $node->save();
+            // under the node's row lock, written into the locked row: a node deleted since the read above (on its
+            // own or with its case) is refused and nothing is written (the change went into the deleted row, a
+            // 200) (D8C-R, DECISIONS-8C); the event and the answer carry the row as saved
+            $node = DB::transaction(function () use ($node, $validated): InvestigationNode {
+                $locked = $node->lockIfLive() ?? throw new HttpResponseException($this->errorResponse('Node not found', 404));
+                $locked->fill($validated);
+                $locked->save();
+
+                return $locked;
+            });
 
             // Broadcast appropriate event
             if ($positionOnly && (isset($validated['x']) || isset($validated['y']))) {
@@ -1181,8 +1197,17 @@ class InvestigationsController extends BaseController
                 return $this->errorResponse('Validation failed', 422, ['errors' => $validator->errors()]);
             }
 
-            $connection->fill(self::validatedFields($validator));
-            $connection->save();
+            // under the connection's row lock, written into the locked row: a connection deleted since the read
+            // above (on its own, with a node or with its case) is refused and nothing is written (the change went
+            // into the deleted row, a 200) (D8C-R, DECISIONS-8C); the event and the answer carry the row as saved
+            $validated = self::validatedFields($validator);
+            $connection = DB::transaction(function () use ($connection, $validated): InvestigationConnection {
+                $locked = $connection->lockIfLive() ?? throw new HttpResponseException($this->errorResponse('Connection not found', 404));
+                $locked->fill($validated);
+                $locked->save();
+
+                return $locked;
+            });
 
             // Broadcast connection updated event
             ConnectionUpdated::dispatch($connection, $user);
@@ -1524,8 +1549,12 @@ class InvestigationsController extends BaseController
                 );
             }
 
-            // Update node positions
-            DB::transaction(function () use ($newPositions, $investigationId) {
+            // One transaction under the case's row lock, the case first (its children after it): a case deleted
+            // since the read above (with its nodes, by its cascade) is refused and nothing is written (its
+            // default_layout was written into the deleted row, a 200) (D8C-R, DECISIONS-8C). The moves are
+            // scoped (notDeleted): a node deleted meanwhile is not moved.
+            DB::transaction(function () use ($investigation, $newPositions, $investigationId, $layoutType): void {
+                $locked = $investigation->lockIfLive() ?? throw new HttpResponseException($this->errorResponse('Investigation not found', 404));
                 foreach ($newPositions as $nodeId => $position) {
                     InvestigationNode::where('record_id', $nodeId)
                         ->where('investigation_id', $investigationId)
@@ -1534,6 +1563,10 @@ class InvestigationsController extends BaseController
                             'y' => $position['y'],
                         ]);
                 }
+
+                // the case's default layout, on the locked row
+                $locked->default_layout = $layoutType;
+                $locked->save();
             });
 
             // Broadcast NodeMoved events for all repositioned nodes
@@ -1544,10 +1577,6 @@ class InvestigationsController extends BaseController
             foreach ($updatedNodes as $node) {
                 NodeMoved::dispatch($node, $user);
             }
-
-            // Update investigation's default layout
-            $investigation->default_layout = $layoutType;
-            $investigation->save();
 
             return $this->successResponse([
                 'layout' => [
@@ -1678,8 +1707,17 @@ class InvestigationsController extends BaseController
                 return $this->errorResponse('Validation failed', 422, ['errors' => $validator->errors()]);
             }
 
-            $drawing->fill(self::validatedFields($validator));
-            $drawing->save();
+            // under the drawing's row lock, written into the locked row: a drawing deleted since the read above (on
+            // its own or with its case) is refused and nothing is written (the change went into the deleted row, a
+            // 200) (D8C-R, DECISIONS-8C); the event and the answer carry the row as saved
+            $validated = self::validatedFields($validator);
+            $drawing = DB::transaction(function () use ($drawing, $validated): InvestigationDrawing {
+                $locked = $drawing->lockIfLive() ?? throw new HttpResponseException($this->errorResponse('Drawing not found', 404));
+                $locked->fill($validated);
+                $locked->save();
+
+                return $locked;
+            });
 
             // Broadcast drawing updated event
             DrawingUpdated::dispatch($drawing, $user);
@@ -1795,6 +1833,10 @@ class InvestigationsController extends BaseController
             $updatedDrawings = [];
 
             DB::transaction(function () use ($drawings, $investigationId, $investigation, $validTools, $validLineStyles, $validArrowTypes, &$createdDrawings, &$updatedDrawings) {
+                // the case's row lock first (and with it SQLite's write lock, before the finds below): a case
+                // deleted since the read above (with its drawings, by its cascade) is refused and nothing is
+                // stored (its drawings were created into the deleted case, a 200) (D8C-R, DECISIONS-8C)
+                $case = $investigation->lockIfLive() ?? throw new HttpResponseException($this->errorResponse('Investigation not found', 404));
                 foreach ($drawings as $drawingData) {
                     // Skip invalid entries - validate tool (strict: loosely, true was every tool)
                     if (! is_array($drawingData) || !isset($drawingData['tool']) || !in_array($drawingData['tool'], $validTools, true)) {
@@ -1864,9 +1906,12 @@ class InvestigationsController extends BaseController
 
                     // Check if updating existing or creating new
                     if (isset($drawingData['record_id']) && is_string($drawingData['record_id'])) {
+                        // written under its row lock, into the locked row: a drawing deleted since the find
+                        // is never written into; it is taken as one the find did not find (the delete came
+                        // first), as a drawing deleted before the batch is (D8C-R, DECISIONS-8C)
                         $drawing = InvestigationDrawing::where('record_id', $drawingData['record_id'])
                             ->where('investigation_id', $investigationId)
-                            ->first();
+                            ->first()?->lockIfLive();
 
                         if ($drawing) {
                             $drawing->fill([
@@ -1884,7 +1929,7 @@ class InvestigationsController extends BaseController
                     // Create new drawing
                     $newDrawing = InvestigationDrawing::create([
                         'investigation_id' => $investigationId,
-                        'partition_id' => $investigation->partition_id,
+                        'partition_id' => $case->partition_id,
                         'tool' => $drawingData['tool'],
                         'points' => $validPoints,
                         'color' => $color,
