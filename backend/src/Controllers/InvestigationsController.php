@@ -862,7 +862,7 @@ class InvestigationsController extends BaseController
             $createdNodes = [];
             $skipped = [];
 
-            DB::transaction(function () use ($entities, $investigation, $user, $plugin, $linkableTypes, &$created, &$createdNodes, &$skipped) {
+            \NewSolari\Core\Database\WriteLock::transaction(InvestigationNode::class, function () use ($entities, $investigation, $user, $plugin, $linkableTypes, &$created, &$createdNodes, &$skipped) {
                 foreach ($entities as $index => $entity) {
                     // Validate required fields
                     if (! is_array($entity) || !isset($entity['entity_type'], $entity['entity_id'])) {
@@ -1040,7 +1040,7 @@ class InvestigationsController extends BaseController
 
             $movedNodes = [];
 
-            DB::transaction(function () use ($validatedPositions, $investigationId, &$movedNodes) {
+            \NewSolari\Core\Database\WriteLock::transaction(InvestigationNode::class, function () use ($validatedPositions, $investigationId, &$movedNodes) {
                 foreach ($validatedPositions as $pos) {
                     $updateData = [
                         'x' => $pos['x'],

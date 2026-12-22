@@ -2,17 +2,12 @@
 
 namespace Tests\Feature\API;
 
-use Illuminate\Database\Events\QueryExecuted;
-use Illuminate\Database\QueryException;
-use Illuminate\Database\Schema\Blueprint;
-use Illuminate\Log\Events\MessageLogged;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Event;
-use Illuminate\Support\Facades\Schema;
+use NewSolari\Core\Testing\SqliteWriteWindow;
 use NewSolari\Identity\Models\IdentityPartition;
 use NewSolari\Identity\Models\IdentityUser;
 use NewSolari\Investigations\Models\Investigation;
 use NewSolari\Investigations\Models\InvestigationDrawing;
+use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
 
@@ -27,39 +22,20 @@ use Tests\TestCase;
  * Before, the transaction's first statement was that find: it only opened a snapshot, the other connection
  * committed, and the batch's first write failed at once ("database is locked", SQLITE_BUSY_SNAPSHOT; busy_timeout
  * does not wait for it): a 500. The template is folders' FolderRenameTakesTheWriteLockFirstTest. It runs in both
- * suites, on a SQLite file of its own (the module's migrations), through the real route.
+ * suites, on a SQLite file of its own (the module's migrations), through the real route. Core's
+ * SqliteWriteWindow opens the file database, the second connection and the window.
  */
+#[RequiresPhpExtension('pdo_sqlite')]
 class InvestigationDrawingBatchTakesTheWriteLockFirstTest extends TestCase
 {
-    private string $file = '';
-
-    private string $defaultConnection = '';
-
-    /** What the other connection's write in the window met. */
-    private ?string $other = null;
+    use SqliteWriteWindow;
 
     private IdentityUser $user;
 
     protected function setUp(): void
     {
         parent::setUp();
-        $this->defaultConnection = DB::getDefaultConnection();
-        $this->file = storage_path('framework/d8crc_inv_writelock_'.getmypid().'.sqlite');
-        $this->removeFiles();
-        touch($this->file);
-        // webos/config/database.php's SQLite settings (see the template): a rollback journal, Laravel's default
-        // here, holds the other connection's commit back, and the window does not open
-        $base = config('database.connections.sqlite');
-        $base = array_merge(is_array($base) ? $base : [], [
-            'database' => $this->file, 'url' => null, 'busy_timeout' => 5000, 'journal_mode' => 'wal',
-            'synchronous' => 'normal', 'transaction_mode' => 'DEFERRED',
-        ]);
-        config(['database.connections.iv_a' => $base, 'database.connections.iv_b' => array_merge($base, ['busy_timeout' => 100])]);
-        DB::setDefaultConnection('iv_a');
-        $this->artisan('migrate', ['--database' => 'iv_a', '--force' => true])->assertSuccessful();
-        Schema::connection('iv_a')->create('iv_other', function (Blueprint $t) {
-            $t->string('id')->primary();
-        });
+        $this->openSqliteWindow('iv');
 
         $partition = IdentityPartition::create(['record_id' => 'partition-invlock-01', 'name' => 'Lock', 'is_active' => true]);
         $this->user = IdentityUser::create([
@@ -77,64 +53,27 @@ class InvestigationDrawingBatchTakesTheWriteLockFirstTest extends TestCase
         ]);
     }
 
-    protected function tearDown(): void
-    {
-        DB::setDefaultConnection($this->defaultConnection);
-        DB::purge('iv_a');
-        DB::purge('iv_b');
-        $this->removeFiles();
-        parent::tearDown();
-    }
-
     #[Test]
     public function test_no_other_connection_commits_between_the_batchs_find_and_its_write_and_the_drawing_is_stored(): void
     {
         // right after the drawing's find, inside the batch's transaction
-        DB::listen(function (QueryExecuted $query): void {
-            if ($this->other !== null || $query->connectionName !== 'iv_a'
-                || ! str_starts_with($query->sql, 'select * from "investigation_drawings" where "record_id" = ?')
-                || DB::connection('iv_a')->transactionLevel() < 1) {
-                return;
-            }
-            try {
-                DB::connection('iv_b')->table('iv_other')->insert(['id' => 'x']); // another request's write
-                $this->other = 'committed';
-            } catch (QueryException $e) {
-                $this->other = str_contains($e->getMessage(), 'database is locked') ? 'waits for the lock' : $e->getMessage();
-            }
-        });
-        $failed = null; // what the batch logged when it failed (its 500)
-        Event::listen(MessageLogged::class, function (MessageLogged $log) use (&$failed): void {
-            $error = $log->context['error'] ?? null;
-            if ($log->message === 'Batch update drawings failed' && is_string($error)) {
-                $failed = str_contains($error, 'database is locked') ? 'database is locked' : $error;
-            }
-        });
+        $this->commitFromAnotherConnectionAfter('select * from "investigation_drawings" where "record_id" = ?');
 
         $response = $this->authenticateAs($this->user)->putJson('/api/investigations/inv-lock-case/drawings/batch', ['drawings' => [
             ['record_id' => 'inv-lock-drawing', 'tool' => 'pencil', 'points' => [['x' => 1, 'y' => 1]], 'color' => '#00ff00'],
         ]]);
 
-        $other = DB::connection('iv_b');
-        $other->table('iv_other')->insert(['id' => 'after']); // the lock ends with the transaction
+        $other = $this->otherSqliteConnection();
+        $afterTheLock = $this->otherConnectionWritesAfter(); // the lock ends with the transaction
         $journal = $other->selectOne('pragma journal_mode');
         $this->assertSame(
             [200, null, '#00ff00', 'waits for the lock', ['after'], 'wal'],
             [
-                $response->getStatusCode(), $failed,
-                $other->table('investigation_drawings')->where('record_id', 'inv-lock-drawing')->value('color'), $this->other,
-                $other->table('iv_other')->orderBy('id')->pluck('id')->all(),
+                $response->getStatusCode(), $this->loggedError('Batch update drawings failed'),
+                $other->table('investigation_drawings')->where('record_id', 'inv-lock-drawing')->value('color'), $this->otherConnectionsWrite(),
+                $afterTheLock,
                 is_object($journal) ? ($journal->journal_mode ?? null) : null,
             ],
         );
-    }
-
-    private function removeFiles(): void
-    {
-        foreach (['', '-wal', '-shm', '-journal'] as $suffix) {
-            if ($this->file !== '' && is_file($this->file.$suffix)) {
-                unlink($this->file.$suffix);
-            }
-        }
     }
 }

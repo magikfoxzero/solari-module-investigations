@@ -430,7 +430,7 @@ class SuggestionAnalysisService
 
         $transferredCount = 0;
 
-        DB::transaction(function () use ($investigation, $keepNodeId, $deleteNodeId, &$transferredCount) {
+        \NewSolari\Core\Database\WriteLock::transaction(InvestigationNode::class, function () use ($investigation, $keepNodeId, $deleteNodeId, &$transferredCount) {
             // Get the node to delete
             $deleteNode = InvestigationNode::where('record_id', $deleteNodeId)
                 ->where('investigation_id', $investigation->record_id)

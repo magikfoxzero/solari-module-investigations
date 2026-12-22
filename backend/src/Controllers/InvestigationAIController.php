@@ -587,7 +587,7 @@ class InvestigationAIController extends BaseController
             // (createEntityFromNodeData()), no other service is called. An entity that cannot be
             // created is still skipped (its insert fails on its own, the transaction goes on).
             /** @var array{list<array{id: string, entity_type: string, entity_id: string, title: string}>, list<array{id: string, title: string, reused: true}>, list<array{id: string, from: string, to: string}>, int} $applied */
-            $applied = DB::transaction(function () use ($nodes, $connections, $investigation, $user, $existingConnections, $existingTitleMap, $startY): array {
+            $applied = \NewSolari\Core\Database\WriteLock::transaction(InvestigationNode::class, function () use ($nodes, $connections, $investigation, $user, $existingConnections, $existingTitleMap, $startY): array {
                 $createdNodes = [];
                 $reusedNodes = [];
                 $nodeIdMap = []; // Map from generated ID to actual node record_id

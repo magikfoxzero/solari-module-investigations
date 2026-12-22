@@ -2,17 +2,15 @@
 
 namespace Tests\Feature\API;
 
-use Illuminate\Database\QueryException;
-use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Log\Events\MessageLogged;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
-use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
+use NewSolari\Core\Testing\SqliteWriteWindow;
 use NewSolari\Identity\Models\IdentityPartition;
 use NewSolari\Identity\Models\IdentityUser;
 use NewSolari\Identity\Models\Permission;
 use NewSolari\Investigations\Models\Investigation;
+use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
 
@@ -30,19 +28,16 @@ use Tests\TestCase;
  * action has to change. In one process the other connection cannot wait for the lock, so it gives up after its
  * own busy_timeout of 100 ms where a real request would wait (as core's LockIfLiveTakesTheWriteLockFirstTest).
  *
- * Not RefreshDatabase: its transaction around the test would nest the PUT's (and in-memory SQLite has no second
- * connection). Its own database file, migrated in setUp(), removed in tearDown().
+ * Core's SqliteWriteWindow opens the file database, the second connection and the window, and removes them.
  */
+#[RequiresPhpExtension('pdo_sqlite')]
 class InvestigationUpdateWhileAnotherRequestCommitsOnSqliteTest extends TestCase
 {
-    private string $file;
+    use SqliteWriteWindow;
 
     private IdentityPartition $partition;
 
     private IdentityUser $owner;
-
-    /** What the other connection's write in the window met. */
-    private ?string $other = null;
 
     /** @var list<string> the request's error logs: what failed, and whether it was SQLite's lock */
     private array $logged = [];
@@ -50,20 +45,7 @@ class InvestigationUpdateWhileAnotherRequestCommitsOnSqliteTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $this->file = storage_path('framework/d8c2_investigation_put_'.getmypid().'.sqlite');
-        $this->removeFiles();
-        touch($this->file);
-        $settings = [
-            'driver' => 'sqlite', 'database' => $this->file, 'prefix' => '', 'foreign_key_constraints' => true,
-            // webos/config/database.php's sqlite settings
-            'busy_timeout' => 5000, 'journal_mode' => 'wal', 'synchronous' => 'normal', 'transaction_mode' => 'DEFERRED',
-        ];
-        config(['database.connections.d8c2a' => $settings, 'database.connections.d8c2b' => array_merge($settings, ['busy_timeout' => 100])]);
-        DB::setDefaultConnection('d8c2a');
-        $this->artisan('migrate', ['--database' => 'd8c2a', '--force' => true])->assertExitCode(0);
-        Schema::connection('d8c2a')->create('d8c2_other', function (Blueprint $table): void {
-            $table->string('id')->primary();
-        });
+        $this->openSqliteWindow('iv');
 
         $this->partition = IdentityPartition::create(['record_id' => 'inv-sqlite-p1', 'name' => 'P1', 'description' => 't']);
         $this->owner = IdentityUser::create([
@@ -79,14 +61,6 @@ class InvestigationUpdateWhileAnotherRequestCommitsOnSqliteTest extends TestCase
         }
     }
 
-    protected function tearDown(): void
-    {
-        DB::purge('d8c2a');
-        DB::purge('d8c2b');
-        $this->removeFiles();
-        parent::tearDown();
-    }
-
     #[Test]
     public function test_no_other_connection_commits_inside_the_puts_transaction_and_the_change_is_written(): void
     {
@@ -95,19 +69,8 @@ class InvestigationUpdateWhileAnotherRequestCommitsOnSqliteTest extends TestCase
             'priority' => 'high', 'partition_id' => $this->partition->record_id, 'created_by' => $this->owner->record_id,
             'is_public' => false,
         ])->record_id;
-        $fired = false;
-        Event::listen('eloquent.saving: '.Investigation::class, function () use (&$fired): void {
-            if ($fired) {
-                return;
-            }
-            $fired = true;
-            try {
-                DB::connection('d8c2b')->table('d8c2_other')->insert(['id' => 'x']); // another request's write
-                $this->other = 'committed';
-            } catch (QueryException $e) {
-                $this->other = str_contains($e->getMessage(), 'database is locked') ? 'waits for the lock' : $e->getMessage();
-            }
-        });
+        // the other request's write, from the case's 'saving' event right before its UPDATE (the window)
+        $this->commitFromAnotherConnectionWhen('saving', Investigation::class);
 
         Event::listen(MessageLogged::class, function (MessageLogged $log): void {
             if ($log->level === 'error') {
@@ -119,25 +82,16 @@ class InvestigationUpdateWhileAnotherRequestCommitsOnSqliteTest extends TestCase
         $response = $this->authenticateAs($this->owner, $this->partition->record_id)
             ->putJson("/api/investigations/{$id}", ['title' => 'Changed']);
 
-        $other = DB::connection('d8c2b');
-        $other->table('d8c2_other')->insert(['id' => 'after']); // the lock ends with the PUT's transaction
+        $other = $this->otherSqliteConnection();
+        $afterTheLock = $this->otherConnectionWritesAfter(); // the lock ends with the PUT's transaction
         $journal = $other->selectOne('pragma journal_mode');
         $this->assertSame(
             [200, [], 'waits for the lock', 'Changed', ['after'], 'wal'],
             [
-                $response->status(), $this->logged, $this->other, $other->table('investigations')->where('record_id', $id)->value('title'),
-                $other->table('d8c2_other')->pluck('id')->all(), is_object($journal) ? ($journal->journal_mode ?? null) : null,
+                $response->status(), $this->logged, $this->otherConnectionsWrite(), $other->table('investigations')->where('record_id', $id)->value('title'),
+                $afterTheLock, is_object($journal) ? ($journal->journal_mode ?? null) : null,
             ],
             (string) $response->getContent(),
         );
-    }
-
-    private function removeFiles(): void
-    {
-        foreach (['', '-wal', '-shm'] as $suffix) {
-            if (is_file($this->file.$suffix)) {
-                unlink($this->file.$suffix);
-            }
-        }
     }
 }
