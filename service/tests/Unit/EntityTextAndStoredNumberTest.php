@@ -48,6 +48,37 @@ class EntityTextAndStoredNumberTest extends TestCase
         $this->assertSame(20.5, StoredNumber::orNull(['x' => '20.5'], 'x'));
     }
 
+    public function test_stored_number_keeps_the_largest_finite_numbers(): void
+    {
+        $this->assertSame(PHP_FLOAT_MAX, StoredNumber::orNull(['x' => PHP_FLOAT_MAX], 'x'));
+        $this->assertSame(-PHP_FLOAT_MAX, StoredNumber::orNull(['x' => -PHP_FLOAT_MAX], 'x'));
+        $this->assertSame(1.0e308, StoredNumber::orNull(['x' => '1e308'], 'x'));
+        $this->assertSame(0.0, StoredNumber::orNull(['x' => '1e-999'], 'x'));
+    }
+
+    /**
+     * OQ-06: no position, size or pan is meaningful at NAN or INF (and SQLite can store an infinite
+     * REAL where MySQL's decimal cannot): the number is refused like any other malformed value,
+     * naming where it was.
+     */
+    public function test_stored_number_refuses_a_number_that_is_not_finite(): void
+    {
+        $cases = [INF, -INF, NAN, '1e999', '-1e999', ' 1e999', '1e999 ', '9' . str_repeat('9', 400)];
+        foreach ($cases as $value) {
+            try {
+                StoredNumber::orNull(['x' => $value], 'x', 'nodes.2');
+                $this->fail('no refusal for '.var_export($value, true));
+            } catch (MalformedDataException $e) {
+                $this->assertSame('nodes.2.x', $e->path, var_export($value, true));
+                $this->assertSame('nodes.2.x must be a finite number, '.get_debug_type($value).' given.', $e->getMessage());
+                $this->assertSame(\NewSolari\Core\Support\DataOrigin::Internal, $e->origin);
+            }
+        }
+        // of() reads through orNull(): the default does not stand in for a stored infinity
+        $this->expectException(MalformedDataException::class);
+        StoredNumber::of(['x' => INF], 'x', 1.0);
+    }
+
     public function test_stored_number_refuses_anything_else_naming_the_path_and_key(): void
     {
         $cases = [
@@ -62,6 +93,7 @@ class EntityTextAndStoredNumberTest extends TestCase
                 $this->fail('no refusal for '.var_export($value, true));
             } catch (MalformedDataException $e) {
                 $this->assertSame($named, $e->path, var_export($value, true));
+                $this->assertSame($named.' must be a number, '.get_debug_type($value).' given.', $e->getMessage());
             }
         }
     }

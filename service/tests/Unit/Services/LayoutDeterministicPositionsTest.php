@@ -47,6 +47,27 @@ class LayoutDeterministicPositionsTest extends TestCase
     }
 
     #[Test]
+    public function grid_places_nodes_by_their_order_not_by_their_array_keys(): void
+    {
+        // OQ-07: the same nodes as a list and keyed [5, 9, 12] (an array_filter result, say) give the same grid.
+        // The code before placed a node by its key (column key % columns, the rows that occur stacked):
+        // keyed [5, 9, 12] it put a in column 1 of the first row, b in column 1 of the second and c in
+        // column 0 of the third, a at (300, 50) - the keyed assertion is the one that fails on it; a text
+        // key was a TypeError (string % int), a 500
+        $list = [$this->node('a', 100, 40), $this->node('b', 300, 80), $this->node('c', 200, 60)];
+        $keyed = [5 => $list[0], 9 => $list[1], 12 => $list[2]];
+
+        // two columns: a and b in the first row, c below a
+        $expected = ['a' => [50, 50], 'b' => [300, 50], 'c' => [50, 180]];
+        $this->assertPositions($expected, $this->layout->calculateGridLayout($list), 'as a list');
+        $this->assertPositions($expected, $this->layout->calculateGridLayout($keyed), 'keyed [5, 9, 12]');
+        $this->assertPositions($expected, $this->layout->calculateGridLayout(['x' => $list[0], 7 => $list[1], 0 => $list[2]]), 'keyed by text and out of order');
+        // a lone node under key 5 is the first cell (it was before too: one column, and its row the only
+        // one that occurs; kept as a pin)
+        $this->assertPositions(['a' => [50, 50]], $this->layout->calculateGridLayout([5 => $list[0]]));
+    }
+
+    #[Test]
     public function hierarchical_levels_are_breadth_first_from_the_nodes_nothing_points_to(): void
     {
         // listed with a child first; d is reached twice (from b and from c) and e only through d

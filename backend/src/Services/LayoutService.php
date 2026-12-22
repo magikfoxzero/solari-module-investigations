@@ -144,7 +144,7 @@ class LayoutService
      * $nodeHeight for a node without one), max(30, spacing) between them. Every cell was the
      * node_width x node_height option, so a larger node overlapped its neighbours (W4-20).
      *
-     * @param list<LayoutNode> $nodes
+     * @param array<array-key, LayoutNode> $nodes placed in their order, whatever their keys (OQ-07)
      * @return array<string, Position>
      */
     public function calculateGridLayout(
@@ -167,7 +167,7 @@ class LayoutService
 
         $columnWidths = array_fill(0, $columns, 0.0);
         $rowHeights = [];
-        foreach ($nodes as $index => $node) {
+        foreach (array_values($nodes) as $index => $node) {
             [$width, $height] = $this->nodeSize($node, $nodeWidth, $nodeHeight);
             $col = $index % $columns;
             $row = intdiv($index, $columns);
@@ -189,7 +189,7 @@ class LayoutService
             $y += $height + $minGap;
         }
 
-        foreach ($nodes as $index => $node) {
+        foreach (array_values($nodes) as $index => $node) {
             $positions[$node['record_id']] = [
                 'x' => $columnX[$index % $columns],
                 'y' => $rowY[intdiv($index, $columns)],

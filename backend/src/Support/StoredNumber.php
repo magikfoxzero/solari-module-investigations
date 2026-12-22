@@ -10,9 +10,9 @@ use NewSolari\Core\Support\MalformedDataException;
  * the node arrays the layout gets. An int or a float, or numeric text: the API checks these
  * fields with `numeric`, which takes "12.5", and stores what it was sent, and a decimal cast
  * reads back as text — so ArrayShape::number() (ints and floats only) would refuse stored values
- * the API accepted. Anything else is our stored data malformed: MalformedDataException
- * (DataOrigin::Internal, a logged 500), never a cast that silently turns "abc" into 0 and an
- * array into 1.
+ * the API accepted. Anything else, and a number that is not finite (INF, -INF, NAN), is our
+ * stored data malformed: MalformedDataException (DataOrigin::Internal, a logged 500), never a
+ * cast that silently turns "abc" into 0 and an array into 1.
  */
 final class StoredNumber
 {
@@ -30,14 +30,18 @@ final class StoredNumber
         if ($value === null) {
             return null;
         }
-        if (is_int($value) || is_float($value)) {
-            return (float) $value;
-        }
-        if (is_string($value) && is_numeric($value)) {
-            return (float) $value;
+        $number = match (true) {
+            is_int($value), is_float($value) => (float) $value,
+            is_string($value) && is_numeric($value) => (float) $value,
+            default => null,
+        };
+        // a number that is not finite (INF, -INF, NAN; numeric text such as "1e999" reads as INF) is
+        // no position, size or pan: SQLite can store an infinite REAL, where MySQL's decimal cannot
+        if ($number !== null && is_finite($number)) {
+            return $number;
         }
 
-        throw new MalformedDataException(DataOrigin::Internal, $path === '' ? (string) $key : $path.'.'.$key, 'a number', get_debug_type($value));
+        throw new MalformedDataException(DataOrigin::Internal, $path === '' ? (string) $key : $path.'.'.$key, $number === null ? 'a number' : 'a finite number', get_debug_type($value));
     }
 
     /**

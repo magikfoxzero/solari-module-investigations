@@ -2,6 +2,7 @@
 
 namespace Tests\Unit\Models;
 
+use NewSolari\Core\Support\MalformedDataException;
 use NewSolari\Investigations\Models\InvestigationDrawing;
 use Tests\TestCase;
 
@@ -23,14 +24,20 @@ class InvestigationDrawingNumbersTest extends TestCase
         $this->assertSame('8,4', $properties['strokeDashArray']);
     }
 
-    public function test_a_drawing_whose_points_lie_past_the_float_range_has_no_bounds_or_centre(): void
+    public function test_a_drawing_whose_points_lie_past_the_float_range_is_refused_as_malformed_data(): void
     {
         // the API keeps x and y on the canvas; the JSON column holds what a raw insert puts there, and a
-        // stored "1e999" reads as INF (StoredNumber): there is no box to draw round it
+        // stored "1e999" reads as INF: no box can be drawn round it, and it is no number (OQ-06)
         $drawing = (new InvestigationDrawing)->forceFill(['tool' => 'line', 'points' => [['x' => '1e999', 'y' => '1e999']]]);
 
-        $this->assertNull($drawing->bounds);
-        $this->assertNull($drawing->center);
+        try {
+            $drawing->bounds;
+            $this->fail('no refusal');
+        } catch (MalformedDataException $e) {
+            $this->assertSame('points.0.x', $e->path);
+        }
+        $this->expectException(MalformedDataException::class);
+        $drawing->center;
     }
 
     public function test_without_a_size_it_draws_at_2_and_without_a_thickness_it_has_none(): void

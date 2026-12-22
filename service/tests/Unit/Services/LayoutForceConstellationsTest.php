@@ -96,7 +96,7 @@ class LayoutForceConstellationsTest extends TestCase
     /**
      * The stored sizes the API refuses but the columns hold (decimal(10,2), signed, no CHECK; a raw
      * insert): with a negative width the components after it are placed left of the row's start. A
-     * size that is no number is no case: the columns are decimal(10,2), which hold no NAN or INF.
+     * size that is not finite is no row: SQLite can store one, but StoredNumber::of() refuses it (OQ-06).
      *
      * @return array<string, array{0: list<array<string, mixed>>, 1?: list<array{from_node_id: string, to_node_id: string}>}>
      */
