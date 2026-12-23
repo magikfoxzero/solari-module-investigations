@@ -277,7 +277,7 @@ class Investigation extends BaseEntity
             self::STATUS_ARCHIVED => ['icon' => 'archive', 'color' => 'gray', 'label' => 'Archived'],
         ];
 
-        return $statuses[$this->status] ?? ['icon' => 'search', 'color' => 'gray', 'label' => 'Unknown'];
+        return $statuses[$this->status ?? ''] ?? ['icon' => 'search', 'color' => 'gray', 'label' => 'Unknown'];
     }
 
     /**
@@ -294,7 +294,7 @@ class Investigation extends BaseEntity
             self::PRIORITY_CRITICAL => ['icon' => 'alert-circle', 'color' => 'red', 'label' => 'Critical'],
         ];
 
-        return $priorities[$this->priority] ?? ['icon' => 'minus', 'color' => 'gray', 'label' => 'Unknown'];
+        return $priorities[$this->priority ?? ''] ?? ['icon' => 'minus', 'color' => 'gray', 'label' => 'Unknown'];
     }
 
     /**

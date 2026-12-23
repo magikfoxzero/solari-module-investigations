@@ -221,6 +221,7 @@ class InvestigationCanvasBoundsTest extends TestCase
             'a null y' => [['node_id' => 'B', 'x' => 1, 'y' => null], ['positions.1.y']],
             'a boolean x' => [['node_id' => 'B', 'x' => true, 'y' => 2], ['positions.1.x']],
             'a z_index that is text' => [['node_id' => 'B', 'x' => 1, 'y' => 2, 'z_index' => 'top'], ['positions.1.z_index']],
+            'a z_index past the integer range' => [['node_id' => 'B', 'x' => 1, 'y' => 2, 'z_index' => 1e30], ['positions.1.z_index']],
             'nothing right' => [['node_id' => null, 'x' => 'a', 'y' => 'b', 'z_index' => []], ['positions.1.node_id', 'positions.1.x', 'positions.1.y', 'positions.1.z_index']],
         ];
     }
@@ -418,5 +419,17 @@ class InvestigationCanvasBoundsTest extends TestCase
         $new = array_values(array_diff_key($after, [$existingId => true]))[0];
         $this->assertEquals([['x' => 100000, 'y' => -100000], ['x' => -100000, 'y' => 100000]], json_decode($new, true));
         $this->assertEquals([['x' => 5, 'y' => 5], ['x' => 50, 'y' => 50]], json_decode($after[$existingId], true));
+    }
+
+    /** A layer is kept within 0 and 10000, a number past the integer range too (PHP 8.5: a 500 on casting it). */
+    #[\PHPUnit\Framework\Attributes\Test]
+    public function test_a_drawing_batch_keeps_a_layer_past_the_integer_range_within_its_bounds(): void
+    {
+        foreach ([[1e30, 10000], [-1e30, 0], [7, 7]] as [$sent, $stored]) {
+            $this->as()->putJson($this->url('/drawings/batch'), ['drawings' => [
+                ['tool' => 'pencil', 'points' => [['x' => 1, 'y' => 1]], 'z_index' => $sent],
+            ]])->assertStatus(200)->assertJsonPath('result.created', 1);
+            $this->assertTrue(DB::table('investigation_drawings')->where('z_index', $stored)->exists(), (string) $stored);
+        }
     }
 }

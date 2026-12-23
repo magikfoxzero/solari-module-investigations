@@ -279,7 +279,7 @@ class InvestigationConnection extends Model implements HasDeletionEnds
 
         // Fall back to relationship type display name
         if (! empty($this->relationship_type)) {
-            return self::RELATIONSHIP_TYPES[$this->relationship_type] ?? $this->relationship_type;
+            return self::RELATIONSHIP_TYPES[$this->relationship_type ?? ''] ?? $this->relationship_type;
         }
 
         return null;

@@ -180,7 +180,7 @@ class InvestigationNode extends Model
             }
             // Set default dimensions based on entity type
             if (empty($model->width) || empty($model->height)) {
-                $dims = self::DEFAULT_DIMENSIONS[$model->entity_type] ?? self::DEFAULT_DIMENSIONS['default'];
+                $dims = self::DEFAULT_DIMENSIONS[$model->entity_type ?? ''] ?? self::DEFAULT_DIMENSIONS['default'];
                 $model->width = $model->width ?? $dims['width'];
                 $model->height = $model->height ?? $dims['height'];
             }
@@ -386,7 +386,7 @@ class InvestigationNode extends Model
             'inventory_object' => ['backgroundColor' => '#ecfccb', 'borderColor' => '#84cc16', 'textColor' => '#3f6212'],
         ];
 
-        return $visuals[$this->entity_type] ?? [
+        return $visuals[$this->entity_type ?? ''] ?? [
             'backgroundColor' => '#f3f4f6',
             'borderColor' => '#d1d5db',
             'textColor' => '#1f2937',

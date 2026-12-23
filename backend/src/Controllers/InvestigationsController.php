@@ -1002,7 +1002,8 @@ class InvestigationsController extends BaseController
                         $malformed["positions.{$index}.{$axis}"] = ["The {$axis} of a position must be a number."];
                     }
                 }
-                if (isset($pos['z_index']) && ! is_numeric($pos['z_index'])) {
+                // (a JSON number past the integer range, 1e30, too: it has no integer value, and PHP 8.5 warns on the cast below)
+                if (isset($pos['z_index']) && (! is_numeric($pos['z_index']) || abs((float) $pos['z_index']) >= PHP_INT_MAX)) {
                     $malformed["positions.{$index}.z_index"] = ['The z_index of a position must be a number.'];
                 }
                 if ($malformed !== [] || ! isset($pos['node_id'], $pos['x'], $pos['y'])
@@ -1882,7 +1883,7 @@ class InvestigationsController extends BaseController
 
                     $zIndex = 0;
                     if (isset($drawingData['z_index']) && is_numeric($drawingData['z_index'])) {
-                        $zIndex = max(0, min(10000, (int) $drawingData['z_index']));
+                        $zIndex = (int) max(0, min(10000, (float) $drawingData['z_index'])); // clamped first: 1e30 has no integer value
                     }
 
                     $lineStyle = null;
