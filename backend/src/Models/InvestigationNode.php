@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Str;
+use NewSolari\Core\Support\GraphemeText;
 use NewSolari\Investigations\Support\EntityText;
 
 /**
@@ -281,15 +282,11 @@ class InvestigationNode extends Model
     }
 
     /**
-     * Truncate a label to a reasonable display length.
+     * A label cut to $maxLength characters, the dots included, between grapheme clusters (INVS-29).
      */
     protected function truncateLabel(string $label, int $maxLength = 50): string
     {
-        $label = trim($label);
-        if (mb_strlen($label) > $maxLength) {
-            return mb_substr($label, 0, $maxLength - 3) . '...';
-        }
-        return $label;
+        return GraphemeText::cut(trim($label), $maxLength, '...');
     }
 
     /**

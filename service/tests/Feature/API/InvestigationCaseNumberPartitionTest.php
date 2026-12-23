@@ -55,4 +55,23 @@ class InvestigationCaseNumberPartitionTest extends TestCase
         $this->api()->putJson("/api/investigations/{$other}", ['case_number' => 'CASE-2026-001'])->assertStatus(422);
         $this->api()->putJson("/api/investigations/{$other}", ['case_number' => 'CASE-2026-002', 'title' => 'Renamed'])->assertOk();
     }
+
+    /**
+     * A system user working in another partition than their home: the case is stored in the one they
+     * work in (core's PluginBase::storedPartition()), so its number is checked there. It was checked
+     * in their home partition: a number taken where they work met the unique index, a 500 "Failed to
+     * create investigation", and one taken at home only was refused (D-MIND, 2026-12-22).
+     */
+    public function test_a_system_user_working_elsewhere_is_answered_by_the_numbers_of_that_partition(): void
+    {
+        $this->api()->postJson('/api/investigations', ['title' => 'At home', 'case_number' => 'CASE-HOME-1'])->assertStatus(201);
+
+        $create = fn (string $number) => $this->authenticateAs($this->user, 'icn-theirs')
+            ->postJson('/api/investigations', ['title' => 'Elsewhere', 'case_number' => $number]);
+        $create('CASE-2026-001')->assertStatus(422)->assertJsonPath('errors.case_number.0', 'The case number has already been taken.');
+        $create('CASE-HOME-1')->assertStatus(201);
+
+        $this->assertSame(['icn-mine' => 'At home', 'icn-theirs' => 'Elsewhere'],
+            DB::table('investigations')->where('case_number', 'CASE-HOME-1')->orderBy('partition_id')->pluck('title', 'partition_id')->all());
+    }
 }

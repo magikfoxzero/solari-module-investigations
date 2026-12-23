@@ -36,8 +36,22 @@ class NodeLabelsKeepWholeCharactersTest extends TestCase
         ];
     }
 
+    /** @return iterable<string, array{string, string}> a record's title, the node's expected label: a grapheme cluster is never split (OQ-11) */
+    public static function clustersAcrossTheCut(): iterable
+    {
+        $clusters = ['a combining accent' => "e\u{301}", 'a flag' => "\u{1F1EB}\u{1F1F7}",
+            'a ZWJ emoji' => "\u{1F469}\u{200D}\u{1F469}\u{200D}\u{1F467}", 'Hangul jamo' => "\u{1112}\u{1161}\u{11AB}"];
+        foreach ($clusters as $name => $cluster) {
+            for ($inside = 1; $inside < mb_strlen($cluster, 'UTF-8'); $inside++) {
+                $before = str_repeat('a', 47 - $inside);
+                yield "{$name}, {$inside} code points before the cut" => [$before.$cluster.str_repeat('b', 60), $before.'...'];
+            }
+        }
+    }
+
     #[Test]
     #[DataProvider('titles')]
+    #[DataProvider('clustersAcrossTheCut')]
     public function test_a_nodes_label_is_cut_in_whole_characters_in_every_answer(string $title, string $label): void
     {
         $partition = IdentityPartition::create(['record_id' => 'nlw-p1', 'name' => 'P1', 'description' => 't']);

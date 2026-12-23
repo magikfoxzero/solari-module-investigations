@@ -616,7 +616,7 @@ class InvestigationAIController extends BaseController
                         ];
                     } else {
                         // Create appropriate entity based on AI node type
-                        $entityResult = $this->createEntityFromNodeData($nodeData, $user, $investigation->record_id);
+                        $entityResult = $this->createEntityFromNodeData($nodeData, $user, $investigation);
                         if ($entityResult === null) {
                             continue; // Skip if entity creation failed
                         }
@@ -634,7 +634,7 @@ class InvestigationAIController extends BaseController
                             'x' => $posX,
                             'y' => $posY,
                             'tags' => isset($node['tags']) ? ArrayShape::array($node, 'tags', DataOrigin::Input) : [],
-                            'partition_id' => $user->getPartitionId(),
+                            'partition_id' => $investigation->partition_id,
                         ]);
 
                         $nodeIdMap[$nodeData['id']] = $investigationNode->record_id;
@@ -685,7 +685,7 @@ class InvestigationAIController extends BaseController
                             'style' => 'solid',
                             'path_type' => 'curved',
                             'arrow_type' => 'forward',
-                            'partition_id' => $user->getPartitionId(),
+                            'partition_id' => $investigation->partition_id,
                         ]);
 
                         $existingConnectionSet[$connectionKey] = true;
@@ -728,10 +728,10 @@ class InvestigationAIController extends BaseController
      *
      * @param array{content: string, type: string, description: string, startDate: string|null, endDate: string|null, ...} $nodeData The AI-generated node data (applyMindMap() validated it)
      * @param IdentityUserContract $user The current user
-     * @param string $investigationId The investigation record ID for source tracking
+     * @param Investigation $investigation The case: the record is stored in its partition and names it as its source
      * @return array{entity_type: string, entity_id: string}|null
      */
-    protected function createEntityFromNodeData(array $nodeData, IdentityUserContract $user, string $investigationId): ?array
+    protected function createEntityFromNodeData(array $nodeData, IdentityUserContract $user, Investigation $investigation): ?array
     {
         $aiType = strtolower($nodeData['type']);
         $content = $nodeData['content'];
@@ -759,10 +759,10 @@ class InvestigationAIController extends BaseController
             // forceFill() as the one-by-one assignments did (no $fillable filter). $entity is one
             // of eight models here, so property writes could not be checked per model.
             $owned = [
-                'partition_id' => $user->getPartitionId(),
+                'partition_id' => $investigation->partition_id, // the case's, not the caller's home: it is text of the case (INVS-36)
                 'created_by' => $user->getRecordId(),
                 'source_plugin' => 'investigations-meta-app',
-                'source_record_id' => $investigationId,
+                'source_record_id' => $investigation->record_id,
             ];
             switch ($entityType) {
                 case 'person':
@@ -1041,7 +1041,6 @@ class InvestigationAIController extends BaseController
             }
 
             $investigation = $access['investigation'];
-            $user = $access['user'];
             // strings: validated above (the two nullable ones fall back when empty)
             $fromNodeId = $request->string('fromNodeId')->toString();
             $toNodeId = $request->string('toNodeId')->toString();
@@ -1081,7 +1080,8 @@ class InvestigationAIController extends BaseController
                 return $this->errorResponse('Connection already exists between these nodes', 409);
             }
 
-            // Create the connection
+            // Create the connection, in the case's partition: a system user works on the cases of
+            // other partitions than their home, where it was stored (2026-12-22, INVS-36)
             $connection = $investigation->connections()->create([
                 'from_node_id' => $fromNodeId,
                 'to_node_id' => $toNodeId,
@@ -1090,7 +1090,7 @@ class InvestigationAIController extends BaseController
                 'style' => 'solid',
                 'path_type' => 'curved',
                 'arrow_type' => 'forward',
-                'partition_id' => $user->getPartitionId(),
+                'partition_id' => $investigation->partition_id,
             ]);
 
             return $this->successResponse([

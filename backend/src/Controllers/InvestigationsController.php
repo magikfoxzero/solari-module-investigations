@@ -199,15 +199,15 @@ class InvestigationsController extends BaseController
             // Get validation rules and make system fields optional (they're auto-populated)
             $rules = $plugin->getValidationRules();
             unset($rules['partition_id'], $rules['created_by']);
-            $rules['case_number'] = self::caseNumberRules($rules['case_number'] ?? 'nullable|string|max:100', $user->getPartitionId());
+            $rules['case_number'] = self::caseNumberRules($rules['case_number'] ?? 'nullable|string|max:100', $plugin->newInvestigationPartition($user));
 
             $validator = Validator::make($request->all(), $rules);
             if ($validator->fails()) {
                 return $this->errorResponse('Validation failed', 422, ['errors' => $validator->errors()]);
             }
 
+            // the partition: createContainerItem()'s decision (newInvestigationPartition() above), never the data's
             $data = $this->withCanvasState(self::validatedFields($validator));
-            $data['partition_id'] = $user->getPartitionId();
             $data['created_by'] = $user->getRecordId();
 
             $investigation = $plugin->createContainerItem($data, $user);

@@ -574,4 +574,16 @@ class InvestigationsPlugin extends MetaAppBase
 
         return self::validatedFields($validator);
     }
+
+    /**
+     * The partition a case $user creates in this request is stored in, decided as
+     * createContainerItem() decides it for the row (storedPartition(): the request's validated
+     * partition, else the user's home). The case number is checked against this partition's: it was
+     * checked in the home partition, so a system user working in another one was refused numbers free
+     * there and got the unique index's 500 for a taken one (2026-12-22, INVS-02).
+     */
+    public function newInvestigationPartition(IdentityUserContract $user): ?string
+    {
+        return $this->storedPartition($user, $user->getPartitionId());
+    }
 }
