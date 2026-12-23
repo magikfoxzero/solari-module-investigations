@@ -1,6 +1,7 @@
 import { useRef, useState, useCallback, useEffect, memo } from 'react';
 import { useInvestigationsStore } from '@/modules/investigations/store';
 import type { DrawingPoint, InvestigationDrawing } from '@/modules/investigations/types';
+import { cutText } from '@/utils/formatters';
 
 interface DrawingCanvasProps {
   viewport: { x: number; y: number };
@@ -309,11 +310,13 @@ export const DrawingCanvas = memo(function DrawingCanvas({ viewport, zoom }: Dra
         const text = window.prompt('Enter label text:');
         if (text && text.trim()) {
           // Sanitize text: strip HTML tags and limit length
-          const sanitized = text
-            .trim()
-            .replace(/<[^>]*>/g, '') // Remove HTML tags
-            .replace(/[<>]/g, '') // Remove any remaining angle brackets
-            .slice(0, 500); // Limit length to 500 characters
+          const sanitized = cutText(
+            text
+              .trim()
+              .replace(/<[^>]*>/g, '') // Remove HTML tags
+              .replace(/[<>]/g, ''), // Remove any remaining angle brackets
+            500, // Limit length to 500 characters
+          );
 
           if (sanitized) {
             // catches its own errors (store error state)

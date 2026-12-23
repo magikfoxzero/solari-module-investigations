@@ -1,13 +1,14 @@
 import { memo, useCallback, useState, useRef, useEffect } from 'react';
 import { useInvestigationsStore } from '@/modules/investigations/store';
 import { ConnectionAnchors } from './ConnectionAnchors';
+import { cutText } from '@/utils/formatters';
 import type { InvestigationNode as NodeType, ConnectionAnchor } from '@/modules/investigations/types';
 import { ENTITY_VISUAL_CONFIG } from '@/modules/investigations/types';
 
 // Sanitize text to prevent XSS - strips HTML tags and limits length
 function sanitizeText(text: string | null | undefined, maxLength = 500): string {
   if (!text) return '';
-  return String(text).replace(/<[^>]*>/g, '').slice(0, maxLength);
+  return cutText(String(text).replace(/<[^>]*>/g, ''), maxLength);
 }
 import {
   User,

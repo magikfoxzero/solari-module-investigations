@@ -2,11 +2,12 @@ import { useState, useEffect, useCallback } from 'react';
 import { AlertCircle, RefreshCw } from 'lucide-react';
 import type { LinkableEntityType } from '@/modules/investigations/types';
 import { parseApiDate } from '@/utils/datetimeLocal';
+import { cutText, truncate } from '@/utils/formatters';
 
 // Sanitize text to prevent XSS - strips HTML tags and limits length
 function sanitizeText(text: string | null | undefined, maxLength = 500): string {
   if (!text) return '';
-  return String(text).replace(/<[^>]*>/g, '').slice(0, maxLength);
+  return cutText(String(text).replace(/<[^>]*>/g, ''), maxLength);
 }
 
 // Simple in-memory cache for entity preview data with TTL
@@ -121,7 +122,7 @@ function extractPreviewFields(entityType: LinkableEntityType, data: Record<strin
     case 'note':
       if (data.content) {
         const content = String(data.content);
-        fields.push({ label: 'Content', value: content.length > 200 ? content.slice(0, 200) + '...' : content });
+        fields.push({ label: 'Content', value: truncate(content, 200) });
       }
       if (data.tags && Array.isArray(data.tags)) {
         fields.push({ label: 'Tags', value: data.tags.join(', ') });
@@ -134,7 +135,7 @@ function extractPreviewFields(entityType: LinkableEntityType, data: Record<strin
       if (data.due_date) fields.push({ label: 'Due Date', value: formatDate(data.due_date) });
       if (data.description) {
         const desc = String(data.description);
-        fields.push({ label: 'Description', value: desc.length > 150 ? desc.slice(0, 150) + '...' : desc });
+        fields.push({ label: 'Description', value: truncate(desc, 150) });
       }
       break;
 
@@ -157,7 +158,7 @@ function extractPreviewFields(entityType: LinkableEntityType, data: Record<strin
       if (data.confidence) fields.push({ label: 'Confidence', value: `${data.confidence}%` });
       if (data.description) {
         const desc = String(data.description);
-        fields.push({ label: 'Description', value: desc.length > 150 ? desc.slice(0, 150) + '...' : desc });
+        fields.push({ label: 'Description', value: truncate(desc, 150) });
       }
       break;
 
@@ -166,7 +167,7 @@ function extractPreviewFields(entityType: LinkableEntityType, data: Record<strin
       if (data.strength) fields.push({ label: 'Strength', value: String(data.strength) });
       if (data.description) {
         const desc = String(data.description);
-        fields.push({ label: 'Description', value: desc.length > 150 ? desc.slice(0, 150) + '...' : desc });
+        fields.push({ label: 'Description', value: truncate(desc, 150) });
       }
       break;
 
@@ -187,7 +188,7 @@ function extractPreviewFields(entityType: LinkableEntityType, data: Record<strin
       if (data.color) fields.push({ label: 'Color', value: String(data.color) });
       if (data.description) {
         const desc = String(data.description);
-        fields.push({ label: 'Description', value: desc.length > 150 ? desc.slice(0, 150) + '...' : desc });
+        fields.push({ label: 'Description', value: truncate(desc, 150) });
       }
       break;
   }
@@ -195,7 +196,7 @@ function extractPreviewFields(entityType: LinkableEntityType, data: Record<strin
   // Add description as fallback if no specific fields and we have one
   if (fields.length === 0 && data.description) {
     const desc = String(data.description);
-    fields.push({ label: 'Description', value: desc.length > 200 ? desc.slice(0, 200) + '...' : desc });
+    fields.push({ label: 'Description', value: truncate(desc, 200) });
   }
 
   // Add created date if available

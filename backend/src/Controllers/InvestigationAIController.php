@@ -6,6 +6,7 @@ use NewSolari\Core\Contracts\IdentityUserContract;
 use NewSolari\Core\Entity\BaseEntity;
 use NewSolari\Core\Support\ArrayShape;
 use NewSolari\Core\Support\DataOrigin;
+use NewSolari\Core\Support\GraphemeText;
 use NewSolari\Core\Support\MalformedDataException;
 use NewSolari\Investigations\InvestigationsPlugin;
 use NewSolari\Investigations\Models\Investigation;
@@ -680,7 +681,7 @@ class InvestigationAIController extends BaseController
                             'to_node_id' => $toNodeId,
                             // the label (max 100) into relationship_type, a varchar(64): a longer one
                             // was a database error on MySQL, a 500 for the whole map
-                            'relationship_type' => mb_substr(ArrayShape::stringOrNull($connData, 'label', DataOrigin::Input) ?? 'related', 0, 64),
+                            'relationship_type' => GraphemeText::cut(ArrayShape::stringOrNull($connData, 'label', DataOrigin::Input) ?? 'related', 64),
                             'sentiment' => $connData['relationshipType'] ?? 'neutral',
                             'style' => 'solid',
                             'path_type' => 'curved',

@@ -6,6 +6,7 @@ use NewSolari\Core\Contracts\IdentityUserContract;
 use NewSolari\Core\Http\Traits\RelationshipControllerTrait;
 use NewSolari\Core\Support\ArrayShape;
 use NewSolari\Core\Support\DataOrigin;
+use NewSolari\Core\Support\GraphemeText;
 use NewSolari\Core\Support\MalformedDataException;
 use NewSolari\Core\Support\Pagination;
 use NewSolari\Investigations\Events\CanvasStateUpdated;
@@ -1901,7 +1902,7 @@ class InvestigationsController extends BaseController
 
                     $text = null;
                     if (isset($drawingData['text']) && is_string($drawingData['text'])) {
-                        $text = mb_substr($drawingData['text'], 0, 500);
+                        $text = GraphemeText::cut($drawingData['text'], 500);
                     }
 
                     // Check if updating existing or creating new

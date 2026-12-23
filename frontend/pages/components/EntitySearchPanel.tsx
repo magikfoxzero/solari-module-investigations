@@ -23,6 +23,7 @@ import { FileUploadModal } from '@/pages/apps/files';
 
 // Import type for PersonFormModal callback
 import type { PersonCreateInput, TagCreateInput } from '@/types/models';
+import { cutText } from '@/utils/formatters';
 
 interface EntitySearchPanelProps {
   isOpen: boolean;
@@ -541,11 +542,11 @@ export function EntitySearchPanel({ isOpen, onClose }: EntitySearchPanelProps) {
         <div className="flex-1 min-w-0">
           <p className="text-sm font-medium text-space-100 truncate flex items-center gap-1.5">
             {result.entity_type === 'tag' && <TagKindIcon tag={result} size={12} className="text-space-300" />}
-            {String(result.label || '').replace(/<[^>]*>/g, '').slice(0, 200)}
+            {cutText(String(result.label || '').replace(/<[^>]*>/g, ''), 200)}
           </p>
           <p className="text-xs text-space-400 capitalize">
             {config.label}
-            {result.subtitle && ` - ${String(result.subtitle).replace(/<[^>]*>/g, '').slice(0, 100)}`}
+            {result.subtitle && ` - ${cutText(String(result.subtitle).replace(/<[^>]*>/g, ''), 100)}`}
           </p>
         </div>
         <button

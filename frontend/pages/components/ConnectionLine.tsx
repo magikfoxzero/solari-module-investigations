@@ -1,6 +1,7 @@
 import { memo, useMemo } from 'react';
 import { useInvestigationsStore } from '@/modules/investigations/store';
 import type { InvestigationConnection, InvestigationNode } from '@/modules/investigations/types';
+import { cutText } from '@/utils/formatters';
 
 interface ConnectionLineProps {
   connection: InvestigationConnection;
@@ -934,7 +935,7 @@ export const ConnectionLine = memo(function ConnectionLine({
   const arrowType = connection.arrow_type || 'forward';
   // Sanitize label to prevent XSS - strip HTML and limit length
   const rawLabel = connection.relationship_label || '';
-  const label = String(rawLabel).replace(/<[^>]*>/g, '').slice(0, 100);
+  const label = cutText(String(rawLabel).replace(/<[^>]*>/g, ''), 100);
 
   // Generate unique marker IDs for this connection
   const markerId = `arrow-${connection.record_id}`;

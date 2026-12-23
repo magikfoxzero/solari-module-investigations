@@ -6,6 +6,7 @@ use NewSolari\Core\Contracts\IdentityUserContract;
 use NewSolari\Core\Entity\BaseEntity;
 use NewSolari\Core\Entity\Models\EntityRelationship;
 use NewSolari\Core\Support\ArrayShape;
+use NewSolari\Core\Support\GraphemeText;
 use NewSolari\Investigations\InvestigationsPlugin;
 use NewSolari\Investigations\Models\Investigation;
 use NewSolari\Investigations\Models\InvestigationConnection;
@@ -397,10 +398,10 @@ class SuggestionAnalysisService
 
     private const LABEL_LENGTH = 100;
 
-    /** $text cut to $length characters. */
+    /** $text cut to $length code points, between whole characters. */
     private static function fit(string $text, int $length): string
     {
-        return mb_substr($text, 0, $length);
+        return GraphemeText::cut($text, $length);
     }
 
     /**
