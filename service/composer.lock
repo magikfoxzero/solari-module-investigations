@@ -2819,12 +2819,12 @@
             "source": {
                 "type": "git",
                 "url": "git@github.com:magikfoxzero/solari-module-ai-service.git",
-                "reference": "3428d8373f12f049ef46a9826b51a807afc62091"
+                "reference": "32ed55df1eaa79b80dc29216974b2ae26841e81c"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/magikfoxzero/solari-module-ai-service/zipball/3428d8373f12f049ef46a9826b51a807afc62091",
-                "reference": "3428d8373f12f049ef46a9826b51a807afc62091",
+                "url": "https://api.github.com/repos/magikfoxzero/solari-module-ai-service/zipball/32ed55df1eaa79b80dc29216974b2ae26841e81c",
+                "reference": "32ed55df1eaa79b80dc29216974b2ae26841e81c",
                 "shasum": ""
             },
             "require": {
@@ -2859,7 +2859,7 @@
                 "source": "https://github.com/magikfoxzero/solari-module-ai-service/tree/main",
                 "issues": "https://github.com/magikfoxzero/solari-module-ai-service/issues"
             },
-            "time": "2026-12-22T03:49:32+00:00"
+            "time": "2026-12-23T03:47:42+00:00"
         },
         {
             "name": "newsolari/core",
@@ -2867,12 +2867,12 @@
             "source": {
                 "type": "git",
                 "url": "https://github.com/magikfoxzero/solari-core.git",
-                "reference": "4ea7ff6b81183921365373f378fbcb903d734b19"
+                "reference": "29c91d799d983a5e62fdeee0226f6b54f77cd9a3"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/magikfoxzero/solari-core/zipball/4ea7ff6b81183921365373f378fbcb903d734b19",
-                "reference": "4ea7ff6b81183921365373f378fbcb903d734b19",
+                "url": "https://api.github.com/repos/magikfoxzero/solari-core/zipball/29c91d799d983a5e62fdeee0226f6b54f77cd9a3",
+                "reference": "29c91d799d983a5e62fdeee0226f6b54f77cd9a3",
                 "shasum": ""
             },
             "require": {
@@ -2909,7 +2909,7 @@
                 "source": "https://github.com/magikfoxzero/solari-core/tree/main",
                 "issues": "https://github.com/magikfoxzero/solari-core/issues"
             },
-            "time": "2026-12-23T01:23:38+00:00"
+            "time": "2026-12-23T12:58:41+00:00"
         },
         {
             "name": "newsolari/entities",
@@ -2917,12 +2917,12 @@
             "source": {
                 "type": "git",
                 "url": "git@github.com:magikfoxzero/solari-module-entities.git",
-                "reference": "fe63ddd6353a83fa687fa9ec9fe3f91e1f0df46b"
+                "reference": "7f6565239242a58f9be9fd9568c9efc09952e5ec"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/magikfoxzero/solari-module-entities/zipball/fe63ddd6353a83fa687fa9ec9fe3f91e1f0df46b",
-                "reference": "fe63ddd6353a83fa687fa9ec9fe3f91e1f0df46b",
+                "url": "https://api.github.com/repos/magikfoxzero/solari-module-entities/zipball/7f6565239242a58f9be9fd9568c9efc09952e5ec",
+                "reference": "7f6565239242a58f9be9fd9568c9efc09952e5ec",
                 "shasum": ""
             },
             "require": {
@@ -2957,7 +2957,7 @@
                 "source": "https://github.com/magikfoxzero/solari-module-entities/tree/main",
                 "issues": "https://github.com/magikfoxzero/solari-module-entities/issues"
             },
-            "time": "2026-12-22T03:49:32+00:00"
+            "time": "2026-12-23T03:58:01+00:00"
         },
         {
             "name": "newsolari/events",
@@ -2965,12 +2965,12 @@
             "source": {
                 "type": "git",
                 "url": "git@github.com:magikfoxzero/solari-module-events.git",
-                "reference": "99b2490bc4c64d1282f1fa79daa6988cf45a822b"
+                "reference": "faa5885076e3e29e55dbb02a67d00fea485eb861"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/magikfoxzero/solari-module-events/zipball/99b2490bc4c64d1282f1fa79daa6988cf45a822b",
-                "reference": "99b2490bc4c64d1282f1fa79daa6988cf45a822b",
+                "url": "https://api.github.com/repos/magikfoxzero/solari-module-events/zipball/faa5885076e3e29e55dbb02a67d00fea485eb861",
+                "reference": "faa5885076e3e29e55dbb02a67d00fea485eb861",
                 "shasum": ""
             },
             "require": {
@@ -3005,7 +3005,7 @@
                 "source": "https://github.com/magikfoxzero/solari-module-events/tree/main",
                 "issues": "https://github.com/magikfoxzero/solari-module-events/issues"
             },
-            "time": "2026-12-22T03:49:32+00:00"
+            "time": "2026-12-23T12:58:41+00:00"
         },
         {
             "name": "newsolari/hypotheses",
@@ -3013,12 +3013,12 @@
             "source": {
                 "type": "git",
                 "url": "git@github.com:magikfoxzero/solari-module-hypotheses.git",
-                "reference": "d327d71542b24de86be7b1952195e2b81d1d94b6"
+                "reference": "98077a1f825636ed3f36d2939e56b602b32f7d9f"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/magikfoxzero/solari-module-hypotheses/zipball/d327d71542b24de86be7b1952195e2b81d1d94b6",
-                "reference": "d327d71542b24de86be7b1952195e2b81d1d94b6",
+                "url": "https://api.github.com/repos/magikfoxzero/solari-module-hypotheses/zipball/98077a1f825636ed3f36d2939e56b602b32f7d9f",
+                "reference": "98077a1f825636ed3f36d2939e56b602b32f7d9f",
                 "shasum": ""
             },
             "require": {
@@ -3053,7 +3053,7 @@
                 "source": "https://github.com/magikfoxzero/solari-module-hypotheses/tree/main",
                 "issues": "https://github.com/magikfoxzero/solari-module-hypotheses/issues"
             },
-            "time": "2026-12-22T03:49:32+00:00"
+            "time": "2026-12-23T12:58:41+00:00"
         },
         {
             "name": "newsolari/identity",
@@ -3061,12 +3061,12 @@
             "source": {
                 "type": "git",
                 "url": "git@github.com:magikfoxzero/solari-module-identity.git",
-                "reference": "6a1e0384129334f7bc03d0891bc0463c0e867bf5"
+                "reference": "a33c6fd3347abb1596eb63f071d2a4c7a3e90b4c"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/magikfoxzero/solari-module-identity/zipball/6a1e0384129334f7bc03d0891bc0463c0e867bf5",
-                "reference": "6a1e0384129334f7bc03d0891bc0463c0e867bf5",
+                "url": "https://api.github.com/repos/magikfoxzero/solari-module-identity/zipball/a33c6fd3347abb1596eb63f071d2a4c7a3e90b4c",
+                "reference": "a33c6fd3347abb1596eb63f071d2a4c7a3e90b4c",
                 "shasum": ""
             },
             "require": {
@@ -3098,7 +3098,7 @@
                 "source": "https://github.com/magikfoxzero/solari-module-identity/tree/main",
                 "issues": "https://github.com/magikfoxzero/solari-module-identity/issues"
             },
-            "time": "2026-12-23T01:23:38+00:00"
+            "time": "2026-12-23T12:58:41+00:00"
         },
         {
             "name": "newsolari/inventory-objects",
@@ -3106,12 +3106,12 @@
             "source": {
                 "type": "git",
                 "url": "git@github.com:magikfoxzero/solari-module-inventory-objects.git",
-                "reference": "9130a93cc5cb966078daa9bd4f005fdb033d7373"
+                "reference": "45b023984899dc9cad81ee542973cb9f03f016c9"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/magikfoxzero/solari-module-inventory-objects/zipball/9130a93cc5cb966078daa9bd4f005fdb033d7373",
-                "reference": "9130a93cc5cb966078daa9bd4f005fdb033d7373",
+                "url": "https://api.github.com/repos/magikfoxzero/solari-module-inventory-objects/zipball/45b023984899dc9cad81ee542973cb9f03f016c9",
+                "reference": "45b023984899dc9cad81ee542973cb9f03f016c9",
                 "shasum": ""
             },
             "require": {
@@ -3147,7 +3147,7 @@
                 "source": "https://github.com/magikfoxzero/solari-module-inventory-objects/tree/main",
                 "issues": "https://github.com/magikfoxzero/solari-module-inventory-objects/issues"
             },
-            "time": "2026-12-22T03:49:32+00:00"
+            "time": "2026-12-23T12:58:41+00:00"
         },
         {
             "name": "newsolari/investigations",
@@ -3203,12 +3203,12 @@
             "source": {
                 "type": "git",
                 "url": "git@github.com:magikfoxzero/solari-module-motives.git",
-                "reference": "d27c2a7dc3ac3c41c84662c61b732d00d29eaebb"
+                "reference": "9be7ccc1e2d1ea55bd02057faad547c3c0084bbe"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/magikfoxzero/solari-module-motives/zipball/d27c2a7dc3ac3c41c84662c61b732d00d29eaebb",
-                "reference": "d27c2a7dc3ac3c41c84662c61b732d00d29eaebb",
+                "url": "https://api.github.com/repos/magikfoxzero/solari-module-motives/zipball/9be7ccc1e2d1ea55bd02057faad547c3c0084bbe",
+                "reference": "9be7ccc1e2d1ea55bd02057faad547c3c0084bbe",
                 "shasum": ""
             },
             "require": {
@@ -3243,7 +3243,7 @@
                 "source": "https://github.com/magikfoxzero/solari-module-motives/tree/main",
                 "issues": "https://github.com/magikfoxzero/solari-module-motives/issues"
             },
-            "time": "2026-12-22T03:49:33+00:00"
+            "time": "2026-12-23T12:58:42+00:00"
         },
         {
             "name": "newsolari/notes",
@@ -3251,12 +3251,12 @@
             "source": {
                 "type": "git",
                 "url": "git@github.com:magikfoxzero/solari-module-notes.git",
-                "reference": "0a49752c1063966ccca8f7b381002a1ad757aab6"
+                "reference": "9f5029db753d215e29fede0ddf357ed754cf3ebe"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/magikfoxzero/solari-module-notes/zipball/0a49752c1063966ccca8f7b381002a1ad757aab6",
-                "reference": "0a49752c1063966ccca8f7b381002a1ad757aab6",
+                "url": "https://api.github.com/repos/magikfoxzero/solari-module-notes/zipball/9f5029db753d215e29fede0ddf357ed754cf3ebe",
+                "reference": "9f5029db753d215e29fede0ddf357ed754cf3ebe",
                 "shasum": ""
             },
             "require": {
@@ -3291,7 +3291,7 @@
                 "source": "https://github.com/magikfoxzero/solari-module-notes/tree/main",
                 "issues": "https://github.com/magikfoxzero/solari-module-notes/issues"
             },
-            "time": "2026-12-23T01:23:38+00:00"
+            "time": "2026-12-23T12:58:42+00:00"
         },
         {
             "name": "newsolari/people",
@@ -3299,12 +3299,12 @@
             "source": {
                 "type": "git",
                 "url": "git@github.com:magikfoxzero/solari-module-people.git",
-                "reference": "7af654f95349365aa2d8c96f591a7032c258205c"
+                "reference": "d26aba6b5f969a7588bad7da1a5378e609ad41ca"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/magikfoxzero/solari-module-people/zipball/7af654f95349365aa2d8c96f591a7032c258205c",
-                "reference": "7af654f95349365aa2d8c96f591a7032c258205c",
+                "url": "https://api.github.com/repos/magikfoxzero/solari-module-people/zipball/d26aba6b5f969a7588bad7da1a5378e609ad41ca",
+                "reference": "d26aba6b5f969a7588bad7da1a5378e609ad41ca",
                 "shasum": ""
             },
             "require": {
@@ -3339,7 +3339,7 @@
                 "source": "https://github.com/magikfoxzero/solari-module-people/tree/main",
                 "issues": "https://github.com/magikfoxzero/solari-module-people/issues"
             },
-            "time": "2026-12-22T03:49:33+00:00"
+            "time": "2026-12-23T12:58:42+00:00"
         },
         {
             "name": "newsolari/places",
@@ -3347,12 +3347,12 @@
             "source": {
                 "type": "git",
                 "url": "git@github.com:magikfoxzero/solari-module-places.git",
-                "reference": "8ecc801322d01f055eaf2e5cae4a6119677f053b"
+                "reference": "eba160ea4a24a2e6e93e448d924514b7dc6a0f21"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/magikfoxzero/solari-module-places/zipball/8ecc801322d01f055eaf2e5cae4a6119677f053b",
-                "reference": "8ecc801322d01f055eaf2e5cae4a6119677f053b",
+                "url": "https://api.github.com/repos/magikfoxzero/solari-module-places/zipball/eba160ea4a24a2e6e93e448d924514b7dc6a0f21",
+                "reference": "eba160ea4a24a2e6e93e448d924514b7dc6a0f21",
                 "shasum": ""
             },
             "require": {
@@ -3386,7 +3386,7 @@
                 "source": "https://github.com/magikfoxzero/solari-module-places/tree/main",
                 "issues": "https://github.com/magikfoxzero/solari-module-places/issues"
             },
-            "time": "2026-12-22T03:49:33+00:00"
+            "time": "2026-12-23T04:09:02+00:00"
         },
         {
             "name": "nunomaduro/termwind",
