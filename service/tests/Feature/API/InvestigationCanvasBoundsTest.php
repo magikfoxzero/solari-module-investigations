@@ -222,6 +222,7 @@ class InvestigationCanvasBoundsTest extends TestCase
             'a boolean x' => [['node_id' => 'B', 'x' => true, 'y' => 2], ['positions.1.x']],
             'a z_index that is text' => [['node_id' => 'B', 'x' => 1, 'y' => 2, 'z_index' => 'top'], ['positions.1.z_index']],
             'a z_index past the integer range' => [['node_id' => 'B', 'x' => 1, 'y' => 2, 'z_index' => 1e30], ['positions.1.z_index']],
+            'a z_index a float reads as past the integer range' => [['node_id' => 'B', 'x' => 1, 'y' => 2, 'z_index' => PHP_INT_MAX - 1], ['positions.1.z_index']],
             'nothing right' => [['node_id' => null, 'x' => 'a', 'y' => 'b', 'z_index' => []], ['positions.1.node_id', 'positions.1.x', 'positions.1.y', 'positions.1.z_index']],
         ];
     }
