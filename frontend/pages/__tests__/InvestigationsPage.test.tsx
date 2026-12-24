@@ -27,10 +27,6 @@ vi.mock('@/modules/folders/folderFilterStore', () => ({
   useFolderFilterStore: () => ({ selectedFolderId: null, selectedFolder: null }),
 }));
 
-vi.mock('@/store/uiStore', () => ({
-  confirmAction: vi.fn(() => Promise.resolve(true)),
-}));
-
 vi.mock('@/store/toastStore', () => ({
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
 }));
@@ -79,8 +75,9 @@ describe('InvestigationsPage delete', () => {
 
     const deleteButton = await screen.findByTitle('Delete Investigation');
     fireEvent.click(deleteButton);
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
 
-    await waitFor(() => expect(investigationsApi.deleteInvestigation).toHaveBeenCalledWith('inv-1'));
+    await waitFor(() => expect(investigationsApi.deleteInvestigation).toHaveBeenCalledWith('inv-1', false));
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith('Delete failed', expect.stringContaining('Failed to delete investigation'))
     );
@@ -89,15 +86,43 @@ describe('InvestigationsPage delete', () => {
     expect(screen.getByText('Harbour fraud')).toBeInTheDocument();
   });
 
-  it('shows no error when the delete succeeds', async () => {
-    vi.mocked(investigationsApi.deleteInvestigation).mockResolvedValue(undefined);
+  it('says the records are kept, and keeps them unless the box is ticked', async () => {
+    vi.mocked(investigationsApi.deleteInvestigation).mockResolvedValue({ records_deleted: 0, records_kept: 3 });
     renderPage();
 
     fireEvent.click(await screen.findByTitle('Delete Investigation'));
+    expect(await screen.findByText(/The records made from it are kept, unless you tick the box below/)).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: /Also delete the records made from it/ })).not.toBeChecked();
+    expect(investigationsApi.deleteInvestigation).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
 
-    await waitFor(() => expect(investigationsApi.deleteInvestigation).toHaveBeenCalledWith('inv-1'));
-    // the list reloads after the delete
+    await waitFor(() => expect(investigationsApi.deleteInvestigation).toHaveBeenCalledWith('inv-1', false));
+    // the list reloads after the delete, and the dialog is gone
     await waitFor(() => expect(investigationsApi.listInvestigations).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole('checkbox', { name: /Also delete/ })).not.toBeInTheDocument();
+    expect(toast.success).toHaveBeenCalledWith('Investigation deleted', '3 records made from it were kept.');
     expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it('sends the choice to delete the records too, asked anew each time', async () => {
+    vi.mocked(investigationsApi.deleteInvestigation).mockResolvedValue({ records_deleted: 1, records_kept: 2 });
+    renderPage();
+
+    fireEvent.click(await screen.findByTitle('Delete Investigation'));
+    fireEvent.click(await screen.findByRole('checkbox', { name: /Also delete/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('checkbox', { name: /Also delete/ })).not.toBeInTheDocument());
+    expect(investigationsApi.deleteInvestigation).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTitle('Delete Investigation'));
+    const box = await screen.findByRole('checkbox', { name: /Also delete/ });
+    expect(box).not.toBeChecked();
+    fireEvent.click(box);
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+
+    await waitFor(() => expect(investigationsApi.deleteInvestigation).toHaveBeenCalledWith('inv-1', true));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith(
+      'Investigation deleted', '1 record made from it was deleted. 2 records made from it were kept.',
+    ));
   });
 });

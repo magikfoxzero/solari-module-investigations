@@ -882,3 +882,9 @@ export interface SuggestionWizardState {
   skipped: number;
   error?: string;
 }
+
+/** What became of the records made from a deleted investigation: the ones this user can see, counted. */
+export interface DeletedInvestigationRecords {
+  records_deleted: number;
+  records_kept: number;
+}

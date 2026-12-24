@@ -154,12 +154,14 @@ describe('investigationsStore', () => {
       const investigation = makeInvestigation();
       useInvestigationsStore.setState({ investigations: [investigation] });
 
-      vi.mocked(investigationsApi.deleteInvestigation).mockResolvedValue(undefined);
+      const records = { records_deleted: 2, records_kept: 1 };
+      vi.mocked(investigationsApi.deleteInvestigation).mockResolvedValue(records);
 
       const { deleteInvestigation } = useInvestigationsStore.getState();
-      const result = await deleteInvestigation('inv-1');
+      const result = await deleteInvestigation('inv-1', true);
 
-      expect(result).toBe(true);
+      expect(result).toEqual(records);
+      expect(investigationsApi.deleteInvestigation).toHaveBeenCalledWith('inv-1', true);
       expect(useInvestigationsStore.getState().investigations).toEqual([]);
     });
   });
@@ -1737,13 +1739,14 @@ describe('investigationsStore', () => {
   });
 
   describe('deleteInvestigation error handling', () => {
-    it('should return false on error', async () => {
+    it('should return null on error', async () => {
       vi.mocked(investigationsApi.deleteInvestigation).mockRejectedValue(new Error('Delete failed'));
 
       const { deleteInvestigation } = useInvestigationsStore.getState();
       const result = await deleteInvestigation('inv-1');
 
-      expect(result).toBe(false);
+      expect(result).toBeNull();
+      expect(investigationsApi.deleteInvestigation).toHaveBeenCalledWith('inv-1', false);
       expect(useInvestigationsStore.getState().error).toBe('Delete failed');
     });
   });

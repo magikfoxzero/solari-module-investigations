@@ -322,7 +322,9 @@ class InvestigationsController extends BaseController
     }
 
     /**
-     * Delete an investigation.
+     * Delete an investigation. The records made from it are kept; with ?delete_records=1 those of them
+     * the user could delete on their own go with it (InvestigationsPlugin::deletableMadeFromTypes()).
+     * All or nothing. The answer counts both, of the records this user may see.
      */
     public function destroy(Request $request, string $id): JsonResponse
     {
@@ -341,20 +343,26 @@ class InvestigationsController extends BaseController
                 return $this->errorResponse('Permission denied', 403);
             }
 
+            $request->validate(['delete_records' => 'sometimes|boolean']);
+            $madeFrom = $request->boolean('delete_records');
+
             Log::info('Calling deleteContainerItem', [
                 'investigation_id' => $id,
                 'user_id' => $user->getRecordId(),
             ]);
 
-            $plugin->deleteContainerItem($investigation, $user);
+            $records = $plugin->deleteContainerItem($investigation, $user, $madeFrom);
 
             Log::info('Investigation deleted successfully', ['investigation_id' => $id]);
 
             return $this->successResponse([
                 'message' => 'Investigation deleted successfully',
                 'deleted_id' => $id,
-                'code_version' => '2026-01-03-cascade-delete',
+                'records_deleted' => $records['deleted'],
+                'records_kept' => $records['kept'],
             ]);
+        } catch (\NewSolari\Core\Entity\RecordGoneException) { // deleted by another request since the read above
+            return $this->errorResponse('Investigation not found', 404);
         } catch (HttpExceptionInterface|HttpResponseException|AuthenticationException|AuthorizationException|ValidationException|MalformedDataException $e) {
             throw $e;
         } catch (\Exception $e) {

@@ -25,6 +25,7 @@ import type {
   CursorPosition,
   TimelineData,
   InvestigationStatistics,
+  DeletedInvestigationRecords,
 } from './types';
 import * as investigationsApi from './api';
 
@@ -129,7 +130,8 @@ interface InvestigationsState {
   loadStatistics: () => Promise<void>;
   createInvestigation: (data: InvestigationCreateInput) => Promise<Investigation | null>;
   updateInvestigation: (id: string, data: InvestigationUpdateInput) => Promise<Investigation | null>;
-  deleteInvestigation: (id: string) => Promise<boolean>;
+  /** What became of the records made from it; null when the delete failed (`error` says why). */
+  deleteInvestigation: (id: string, deleteRecords?: boolean) => Promise<DeletedInvestigationRecords | null>;
 
   // ============================================
   // Canvas View Actions
@@ -357,20 +359,20 @@ export const useInvestigationsStore = create<InvestigationsState>((set, get) => 
     }
   },
 
-  deleteInvestigation: async (id) => {
+  deleteInvestigation: async (id, deleteRecords = false) => {
     set({ error: null });
     try {
-      await investigationsApi.deleteInvestigation(id);
+      const records = await investigationsApi.deleteInvestigation(id, deleteRecords);
       set((state) => ({
         investigations: state.investigations.filter((i) => i.record_id !== id),
         currentInvestigation:
           state.currentInvestigation?.record_id === id ? null : state.currentInvestigation,
       }));
-      return true;
+      return records;
     } catch (err) {
       const message = getErrorMessage(err, 'Failed to delete investigation');
       set({ error: message });
-      return false;
+      return null;
     }
   },
 

@@ -176,7 +176,7 @@ class InvestigationCaseActionsAnswersTest extends TestCase
         $response = $this->as()->deleteJson("/api/investigations/{$id}");
 
         $response->assertOk();
-        $this->assertSame(['message' => 'Investigation deleted successfully', 'deleted_id' => $id, 'code_version' => '2026-01-03-cascade-delete'], $response->json('result'));
+        $this->assertSame(['message' => 'Investigation deleted successfully', 'deleted_id' => $id, 'records_deleted' => 0, 'records_kept' => 0], $response->json('result'));
         $this->assertSame([
             ['info', 'Investigation delete requested', ['investigation_id' => $id]],
             ['info', 'Calling deleteContainerItem', ['investigation_id' => $id, 'user_id' => $this->owner->record_id]],

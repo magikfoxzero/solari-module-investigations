@@ -3,7 +3,6 @@ import { useParams, useNavigate, Link } from 'react-router-dom';
 import { LoadingRocket } from '@/components/common/LoadingRocket';
 import { useInvestigationsStore } from '@/modules/investigations/store';
 import { toast } from '@/store/toastStore';
-import { confirmAction } from '@/store/uiStore';
 import { getErrorMessage } from '@/utils/errorUtils';
 import { lookupTable } from '@/utils/lookupTable';
 import { Canvas } from './components/Canvas';
@@ -16,6 +15,8 @@ import { ConnectionStylePanel } from './components/ConnectionStylePanel';
 import { ConnectionPropertiesPanel } from './components/ConnectionPropertiesPanel';
 import { NodePropertiesPanel } from './components/NodePropertiesPanel';
 import { TimelinePanel } from './components/TimelinePanel';
+import { announceDeletedInvestigation } from './announceDeletedInvestigation';
+import { DeleteInvestigationDialog } from './components/DeleteInvestigationDialog';
 import { InvestigationFormModal } from './components/InvestigationFormModal';
 import { AssociatedRecordsDrawer } from './components/AssociatedRecordsDrawer';
 import { AIPanel } from './components/AIPanel';
@@ -52,22 +53,17 @@ export function InvestigationCanvasPage() {
   } = useInvestigationsStore();
 
   const [isDeleting, setIsDeleting] = useState(false);
+  const [showDeleteDialog, setShowDeleteDialog] = useState(false);
 
-  const handleDeleteInvestigation = async () => {
+  const handleDeleteInvestigation = async (deleteRecords: boolean) => {
+    setShowDeleteDialog(false);
     if (!currentInvestigation) return;
-
-    const confirmed = await confirmAction({
-      title: 'Delete Investigation',
-      message: `Are you sure you want to delete "${currentInvestigation.title}"? This will permanently remove the investigation and all its canvas data (nodes, connections, and drawings). This action cannot be undone.`,
-      confirmLabel: 'Delete',
-      variant: 'danger',
-    });
-    if (!confirmed) return;
 
     setIsDeleting(true);
     try {
-      const success = await deleteInvestigation(currentInvestigation.record_id);
-      if (success) {
+      const records = await deleteInvestigation(currentInvestigation.record_id, deleteRecords);
+      if (records) {
+        announceDeletedInvestigation(records);
         navigate('/apps/investigations');
       } else {
         // the store's error says why; its banner would repeat it, so say it once, here
@@ -197,7 +193,7 @@ export function InvestigationCanvasPage() {
             <Settings size={18} className="md:w-5 md:h-5" />
           </button>
           <button
-            onClick={() => void handleDeleteInvestigation()}
+            onClick={() => setShowDeleteDialog(true)}
             disabled={isDeleting}
             className="p-1.5 md:p-2 hover:bg-red-500/20 rounded-lg transition-colors disabled:opacity-50"
             title="Delete Investigation"
@@ -299,6 +295,14 @@ export function InvestigationCanvasPage() {
               await loadInvestigation(id); // catches its own errors (store error state)
             }
           }}
+        />
+      )}
+
+      {showDeleteDialog && currentInvestigation && (
+        <DeleteInvestigationDialog
+          investigation={currentInvestigation}
+          onCancel={() => setShowDeleteDialog(false)}
+          onConfirm={(deleteRecords) => void handleDeleteInvestigation(deleteRecords)}
         />
       )}
 

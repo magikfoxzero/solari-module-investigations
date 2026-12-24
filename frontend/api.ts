@@ -27,6 +27,7 @@ import type {
   SuggestionsAnalysisResult,
   AcceptDuplicateResult,
   AcceptConnectionResult,
+  DeletedInvestigationRecords,
 } from './types';
 
 // ============================================
@@ -80,10 +81,15 @@ export const updateInvestigation = async (id: string, data: InvestigationUpdateI
   return result.investigation;
 };
 
-// Delete an investigation (soft delete)
-export const deleteInvestigation = async (id: string): Promise<void> => {
-  const response = await apiClient.delete<ApiResponse<null>>(`/investigations/${id}`);
-  unwrapResponse(response);
+// Delete an investigation (soft delete). The records made from it are kept; with deleteRecords, those
+// the user could delete themselves go with it.
+export const deleteInvestigation = async (id: string, deleteRecords = false): Promise<DeletedInvestigationRecords> => {
+  const response = await apiClient.delete<ApiResponse<DeletedInvestigationRecords>>(
+    `/investigations/${id}`,
+    deleteRecords ? { params: { delete_records: 1 } } : undefined,
+  );
+  const { records_deleted, records_kept } = unwrapResponse(response);
+  return { records_deleted, records_kept };
 };
 
 // ============================================

@@ -2,10 +2,11 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { LoadingRocket } from '@/components/common/LoadingRocket';
 import { formatDate } from '@/utils/formatters';
+import { announceDeletedInvestigation } from './announceDeletedInvestigation';
+import { DeleteInvestigationDialog } from './components/DeleteInvestigationDialog';
 import { InvestigationFormModal } from './components/InvestigationFormModal';
 import { useInvestigationsStore } from '@/modules/investigations/store';
 import { useFolderFilterStore } from '@/modules/folders/folderFilterStore';
-import { confirmAction } from '@/store/uiStore';
 import { toast } from '@/store/toastStore';
 import { exportInvestigations } from '../api';
 import type { Investigation, InvestigationStatus, InvestigationPriority } from '@/modules/investigations/types';
@@ -62,6 +63,7 @@ export function InvestigationsPage() {
   const { selectedFolderId, selectedFolder } = useFolderFilterStore();
 
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [investigationToDelete, setInvestigationToDelete] = useState<Investigation | null>(null);
 
   const [searchTerm, setSearchTerm] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
@@ -156,20 +158,16 @@ export function InvestigationsPage() {
     await loadStatistics();
   };
 
-  const handleDeleteInvestigation = async (investigation: Investigation) => {
-    const confirmed = await confirmAction({
-      title: 'Delete Investigation',
-      message: `Are you sure you want to delete "${investigation.title}"? This will permanently remove the investigation and all its canvas data (nodes, connections, and drawings). This action cannot be undone.`,
-      confirmLabel: 'Delete',
-      variant: 'danger',
-    });
-    if (!confirmed) return;
-
+  const handleDeleteInvestigation = async (investigation: Investigation, deleteRecords: boolean) => {
+    setInvestigationToDelete(null);
     setDeletingId(investigation.record_id);
     try {
       // The store reports a failure only as `error`, which this page does not show (and the
       // reload below clears): say it here, as the canvas page does.
-      if (!(await deleteInvestigation(investigation.record_id))) {
+      const records = await deleteInvestigation(investigation.record_id, deleteRecords);
+      if (records) {
+        announceDeletedInvestigation(records);
+      } else {
         toast.error('Delete failed', 'Failed to delete investigation. Please try again.');
       }
       await loadData();
@@ -457,7 +455,7 @@ export function InvestigationsPage() {
                           <LayoutGrid size={18} className="text-accent" />
                         </Link>
                         <button
-                          onClick={() => void handleDeleteInvestigation(investigation)}
+                          onClick={() => setInvestigationToDelete(investigation)}
                           disabled={deletingId === investigation.record_id}
                           className="p-2 hover:bg-red-500/20 rounded-lg transition-colors disabled:opacity-50"
                           title="Delete Investigation"
@@ -505,6 +503,14 @@ export function InvestigationsPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {investigationToDelete && (
+        <DeleteInvestigationDialog
+          investigation={investigationToDelete}
+          onCancel={() => setInvestigationToDelete(null)}
+          onConfirm={(deleteRecords) => void handleDeleteInvestigation(investigationToDelete, deleteRecords)}
+        />
       )}
 
       {/* Form Modal */}

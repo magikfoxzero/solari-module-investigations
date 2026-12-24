@@ -108,10 +108,11 @@ class InvestigationWritesStayInTheCasePartitionTest extends TestCase
     }
 
     #[Test]
-    public function test_the_cases_deletion_takes_the_records_its_map_made(): void
+    public function test_the_cases_deletion_finds_the_records_its_map_made(): void
     {
         $this->applyMap()->assertOk();
-        $this->api('delete', '')->assertOk();
+        $this->api('delete', '?delete_records=1')->assertOk()
+            ->assertJsonPath('result.records_deleted', 8)->assertJsonPath('result.records_kept', 0);
 
         foreach (self::RECORD_TABLES as $table) {
             $this->assertSame(0, DB::table($table)->where('deleted', false)->count(), "{$table}: left behind by the case");

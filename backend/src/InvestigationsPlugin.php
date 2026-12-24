@@ -101,6 +101,19 @@ class InvestigationsPlugin extends MetaAppBase
     }
 
     /**
+     * The records made on a case that can be deleted with it, when its deleter asks for it: the eight
+     * types the investigations service installs (service/composer.json), so that it and the webos app
+     * do the same. The other types a case makes (tasks, files, tags, blocknotes ...) are always kept
+     * (MadeFromRecords; the owner's decision of 2026-12-23).
+     *
+     * @return list<string>
+     */
+    protected function deletableMadeFromTypes(): array
+    {
+        return ['entities', 'events', 'hypotheses', 'inventory_objects', 'motives', 'notes', 'people', 'places'];
+    }
+
+    /**
      * Get container data validation rules.
      *
      * @return array<string, string>
