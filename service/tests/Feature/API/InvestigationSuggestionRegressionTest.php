@@ -64,6 +64,7 @@ class InvestigationSuggestionRegressionTest extends TestCase
             foreach ($permissions as $permission) {
                 $this->{$role}->assignPermission($permission);
             }
+            $this->mayCreateRecords($this->{$role});
         }
         $this->investigation = Investigation::create([
             'record_id' => 'inv-reg-investigation', 'title' => 'Shared case', 'case_number' => 'CASE-REG-001',

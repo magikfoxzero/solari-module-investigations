@@ -178,32 +178,24 @@ export function AssociatedRecordsDrawer({ isOpen, onClose }: AssociatedRecordsDr
       // Delete the actual entity from the backend first
       await deleteFn(deletingNode.entity_id);
 
-      // Track node deletion failures
-      const failedNodes: string[] = [];
-
-      // Remove all nodes with this entity_id from the canvas
+      // Remove all nodes with this entity_id from the canvas. The store puts back a node the server keeps:
+      // once its record is gone, only the investigation's owner or an administrator may take it off.
       for (const node of nodesToRemove) {
-        try {
-          await deleteNode(node.record_id);
-        } catch {
-          failedNodes.push(node.record_id);
-        }
+        await deleteNode(node.record_id);
       }
+      const kept = useInvestigationsStore.getState().nodes
+        .filter((n) => nodesToRemove.some((removed) => removed.record_id === n.record_id)).length;
 
       // Report results
-      if (failedNodes.length === 0) {
+      if (kept === 0) {
         toast.success(
           nodeCount > 1
             ? `Entity deleted and removed from ${nodeCount} canvas locations`
             : 'Entity deleted successfully'
         );
-      } else if (failedNodes.length < nodesToRemove.length) {
-        toast.warning(
-          `Entity deleted, but ${failedNodes.length} canvas node(s) could not be removed. They may need to be cleaned up manually.`
-        );
       } else {
         toast.warning(
-          'Entity deleted from the system, but canvas nodes could not be removed. Refresh the page to see changes.'
+          `Entity deleted, but ${kept} canvas node(s) could not be removed. The investigation's owner can remove them.`
         );
       }
 

@@ -189,6 +189,9 @@ export interface InvestigationNode {
   updated_at: string;
   // Computed attributes
   display_label?: string;
+  /** false: the viewer may not read the linked record; label, notes and tags come as null */
+  can_access?: boolean;
+  display_mode?: string;
   center_x?: number;
   center_y?: number;
   bounds?: {

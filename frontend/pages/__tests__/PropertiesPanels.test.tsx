@@ -55,11 +55,12 @@ function nodeStore(nodes: ReturnType<typeof node>[], selected: string[]) {
   });
 }
 
-function connectionStore(connections: ReturnType<typeof connection>[], selected: string | null) {
+function connectionStore(connections: ReturnType<typeof connection>[], selected: string | null, nodes: object[] = []) {
   act(() => {
     useInvestigationsStore.setState({
       selectedConnectionId: selected,
       connections,
+      nodes,
       updateConnection: vi.fn(() => Promise.resolve()),
       deleteConnection: vi.fn(() => Promise.resolve()),
       clearSelection: vi.fn(),
@@ -128,5 +129,37 @@ describe('ConnectionPropertiesPanel inputs', () => {
     connectionStore([connection('c1', 'changed elsewhere', 'n1b'), connection('c2', 'knows', 'n2')], 'c1');
     expect(labelInput()).toHaveValue('changed elsewhere');
     expect(notesInput()).toHaveValue('n1b');
+  });
+});
+
+describe('what is written about a record this person may not read', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  const node = (id: string, can_access?: boolean) => ({ record_id: id, entity_type: 'person', entity_id: `p-${id}`, can_access });
+  const texts = () => [
+    screen.getByPlaceholderText('e.g., works with, related to'),
+    screen.getByPlaceholderText('Additional notes about this connection...'),
+    screen.getAllByRole('slider').at(-1), // the weight; the first is the line's thickness
+    ...['Neutral', 'Positive', 'Negative'].map((name) => screen.getByRole('button', { name })),
+  ];
+
+  it.each([[true, true], [undefined, true], [false, false]])('node with can_access %s: its texts can be written: %s', (access, may) => {
+    act(() => {
+      useInvestigationsStore.setState({ selectedNodeIds: new Set(['a']), nodes: [node('b', false), node('a', access)] } as never, true);
+    });
+    render(<NodePropertiesPanel />);
+
+    expect((screen.getByPlaceholderText('Override the display name...') as HTMLInputElement).disabled).toBe(!may);
+    expect((screen.getByPlaceholderText('Notes specific to this investigation...') as HTMLTextAreaElement).disabled).toBe(!may);
+    expect(screen.queryAllByText('You do not have access to what is written about this entity')).toHaveLength(may ? 0 : 1);
+  });
+
+  it.each([[true, true, true], [false, true, false], [true, false, false]])('connection from %s to %s: its texts can be written: %s', (from, to, may) => {
+    connectionStore([connection('c1', '', '')], 'c1', [node('other', false), node('a', from), node('b', to)]);
+    render(<ConnectionPropertiesPanel />);
+
+    expect(texts().map((input) => (input as HTMLInputElement).disabled)).toEqual(Array(6).fill(!may));
+    expect(screen.queryAllByText('You do not have access to what is written about this connection')).toHaveLength(may ? 0 : 1);
+    expect(screen.getByTitle('Dashed')).toBeEnabled(); // how it is drawn is anyone's who may edit
   });
 });

@@ -2,9 +2,12 @@
 
 namespace Tests\Feature\API;
 
+use Illuminate\Database\Connection;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use NewSolari\Identity\Models\IdentityPartition;
 use NewSolari\Identity\Models\IdentityUser;
@@ -47,6 +50,7 @@ class InvestigationMindMapAtomicTest extends TestCase
                 'partition_id' => $this->partition->record_id, 'created_by' => 'system', 'updated_by' => 'system',
             ]));
         }
+        $this->mayCreateRecords($this->owner);
         $this->investigation = Investigation::create([
             'record_id' => 'inv-mma-investigation', 'title' => 'Case', 'case_number' => 'CASE-MMA-001',
             'partition_id' => $this->partition->record_id, 'created_by' => $this->owner->record_id, 'is_public' => false,
@@ -111,6 +115,32 @@ class InvestigationMindMapAtomicTest extends TestCase
         $this->apply()->assertStatus(500)->assertJsonPath('result', 'Failed to apply mind map. Please try again.');
 
         $this->assertSame($before, $this->counts(), 'the records and nodes made before the connection are not kept');
+    }
+
+    /**
+     * A record that cannot be stored is left out with its node, but not after a deadlock: MySQL has rolled the
+     * whole transaction back by then, so the rest of the map was stored alone, and the answer named the nodes
+     * that were gone (rule R19 of docs/DEVELOPMENT-RULES.md, 2026-12-24).
+     */
+    public function test_a_deadlock_at_the_second_record_ends_the_map(): void
+    {
+        Log::spy();
+        $inserts = [];
+        DB::connection()->beforeExecuting(function (string $query, array $bindings, Connection $connection) use (&$inserts): void {
+            if (! preg_match('/^insert into .(events|investigation_nodes|investigation_connections)\\b/', $query, $table)) {
+                return;
+            }
+            $inserts[] = $table[1];
+            if ($inserts === ['events', 'investigation_nodes', 'events']) {
+                $deadlock = new \PDOException('SQLSTATE[40001]: Serialization failure: 1213 Deadlock found when trying to get lock; try restarting transaction');
+                throw new QueryException((string) $connection->getName(), $query, $bindings, $deadlock);
+            }
+        });
+
+        $this->apply()->assertStatus(500)->assertJsonPath('result', 'Failed to apply mind map. Please try again.');
+
+        $this->assertSame(['events', 'investigation_nodes', 'events'], $inserts, 'nothing is written after the deadlock');
+        Log::shouldNotHaveReceived('warning');
     }
 
     public function test_without_a_failure_the_whole_map_is_applied(): void

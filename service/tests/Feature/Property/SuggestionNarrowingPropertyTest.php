@@ -125,7 +125,9 @@ class SuggestionNarrowingPropertyTest extends TestCase
         $seen = ['suggestions' => 0, 'ai' => 0, 'accepted' => 0, 'merged' => 0, 'restricted' => 0,
             'semantic_duplicate' => 0, 'database_connection' => 0, 'ai_connection' => 0];
 
-        for ($i = 0; $i < $iterations; $i++) {
+        // a kind of suggestion not seen yet gets more tries: the ids are random, whatever the seed, and 30
+        // canvases gave 1 to 13 suggestions of the AI's (0 once, on MySQL, 2026-12-24)
+        for ($i = 0; $i < $iterations || ($i < 5 * $iterations && in_array(0, $seen, true)); $i++) {
             [$investigation, $readable] = $this->canvas($r, $i);
             $viewer = $r->chance(50) ? $this->owner : $this->collaborator;
             $readableIds = $readable[$viewer->record_id];
@@ -157,11 +159,15 @@ class SuggestionNarrowingPropertyTest extends TestCase
                 if (in_array($suggestion['type'], ['exact_duplicate', 'semantic_duplicate'], true)) {
                     [$keep, $drop] = [$suggestion['keepNode']['record_id'], $suggestion['duplicateNode']['record_id']];
                     $answer = $this->as($viewer)->postJson("{$base}/accept-duplicate", ['keepNodeId' => $keep, 'deleteNodeId' => $drop]);
-                    $expected = isset($before['nodes'][$keep], $before['nodes'][$drop]) ? 200 : 404;
-                    $answer->assertStatus($expected);
+                    // the neighbours of the node that goes: one the viewer may not read refuses the merge (INVS-45)
+                    $ends = array_merge([], ...array_values(array_map(static fn (array $c): array => in_array($drop, [$c[0], $c[1]], true) ? [$c[0], $c[1]] : [], $before['connections'])));
+                    $expected = ! isset($before['nodes'][$keep], $before['nodes'][$drop]) ? 404 : (array_diff($ends, $readableIds) === [] ? 200 : 403);
+                    $this->assertSame($expected, $answer->status(), $at);
                     if ($expected === 200) {
                         $this->assertMerged($before, $this->canvasSnapshot($investigation), $keep, $drop, $answer->json('result.transferredConnections'), $at);
                         $seen['merged']++;
+                    } else {
+                        $this->assertSame($before, $this->canvasSnapshot($investigation), "a refused merge changes nothing: {$at}");
                     }
                 } else {
                     [$from, $to] = [$suggestion['fromNode']['record_id'], $suggestion['toNode']['record_id']];
@@ -215,7 +221,7 @@ class SuggestionNarrowingPropertyTest extends TestCase
             $nodes = [];
             for ($n = $r->int(2, 7); $n > 0; $n--) {
                 $nodes[] = InvestigationNode::create([
-                    'investigation_id' => $investigation->record_id, 'entity_type' => 'event', 'entity_id' => $r->uuid(),
+                    'investigation_id' => $investigation->record_id, 'entity_type' => 'event', 'entity_id' => $this->ownEvent($r->uuid(), $this->owner),
                     'x' => $n * 250, 'y' => 0, 'partition_id' => $this->partition->record_id,
                 ])->record_id;
             }

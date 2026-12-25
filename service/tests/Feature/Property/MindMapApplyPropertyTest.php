@@ -69,6 +69,7 @@ class MindMapApplyPropertyTest extends TestCase
             foreach ($permissions as $permission) {
                 $this->{$role}->assignPermission($permission);
             }
+            $this->mayCreateRecords($this->{$role});
         }
         $this->other = Investigation::create([
             'title' => 'Other', 'case_number' => 'CASE-MAP-OTHER', 'partition_id' => $this->partition->record_id,

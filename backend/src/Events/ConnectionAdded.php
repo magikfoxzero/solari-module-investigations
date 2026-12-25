@@ -43,7 +43,7 @@ class ConnectionAdded implements ShouldBroadcast
      * Ids and geometry only, as NodeAdded (ConnectionBroadcast::geometry()): every canvas
      * subscriber gets the same payload, but REST leaves out what was written about the
      * relationship (type, label, sentiment, weight, notes) when an end is a node the viewer may
-     * not read (InvestigationsController::maskedCanvas()). This sent all of it to every member
+     * not read (Support\CanvasMask::connections()). This sent all of it to every member
      * of the channel (2026-11-29); clients refetch the canvas over REST, which masks.
      *
      * @return array<string, mixed>

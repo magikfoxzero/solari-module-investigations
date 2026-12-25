@@ -82,6 +82,7 @@ class InvestigationLinkedRecordAccessTest extends TestCase
             foreach ($permissions as $permission) {
                 $this->{$role}->assignPermission($permission);
             }
+            $this->mayCreateRecords($this->{$role});
         }
 
         $this->investigation = Investigation::create([
@@ -186,7 +187,7 @@ class InvestigationLinkedRecordAccessTest extends TestCase
     {
         $this->as($this->collaborator)
             ->postJson("/api/investigations/{$this->investigation->record_id}/ai/summarize-node", ['node_id' => $this->secretNode->record_id])
-            ->assertStatus(403);
+            ->assertStatus(404); // as for a record that is not there
         $this->assertNothingSecretIn(json_encode($this->sentToAi), 'summarize-node');
 
         $this->as($this->owner)
@@ -200,13 +201,16 @@ class InvestigationLinkedRecordAccessTest extends TestCase
         $id = $this->investigation->record_id;
         $readd = ['entity_type' => 'event', 'entity_id' => $this->secretNode->entity_id, 'x' => 5, 'y' => 5];
 
-        // the collaborator (write share on the canvas) removes the node of the owner's private
-        // event, then adds that record again by its id - which the masked node still shows
+        // the owner removes the node of her private event; the collaborator (write share on the canvas,
+        // who may not) adds that record again by its id - which the masked node showed
         $this->as($this->collaborator)
+            ->deleteJson("/api/investigations/{$id}/nodes/{$this->secretNode->record_id}")
+            ->assertStatus(403);
+        $this->as($this->owner)
             ->deleteJson("/api/investigations/{$id}/nodes/{$this->secretNode->record_id}")
             ->assertStatus(200);
         $response = $this->as($this->collaborator)->postJson("/api/investigations/{$id}/nodes", $readd);
-        $response->assertStatus(403);
+        $response->assertStatus(404);
         $this->assertNothingSecretIn($response->getContent(), 'the re-added node');
         $this->assertTrue(
             (bool) InvestigationNode::withoutGlobalScope('notDeleted')->find($this->secretNode->record_id)->deleted,

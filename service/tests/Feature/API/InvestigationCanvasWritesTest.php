@@ -75,7 +75,7 @@ class InvestigationCanvasWritesTest extends TestCase
         $this->otherCase = $case('inv-writes-other');
         foreach (['a' => $this->case, 'b' => $this->case, 'other' => $this->otherCase] as $name => $on) {
             $this->nodes[$name] = InvestigationNode::create([
-                'investigation_id' => $on->record_id, 'entity_type' => 'event', 'entity_id' => "event-writes-{$name}",
+                'investigation_id' => $on->record_id, 'entity_type' => 'event', 'entity_id' => $this->ownEvent("event-writes-{$name}", $this->owner),
                 'x' => 10, 'y' => 20, 'partition_id' => $this->partition->record_id,
             ]);
         }

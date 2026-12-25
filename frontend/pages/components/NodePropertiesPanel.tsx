@@ -138,6 +138,9 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
     }
   };
 
+  // what is written about a record this person may not read is not shown to them, nor may they
+  // write it (the API answers 403)
+  const restricted = node.can_access === false;
   const entityConfig = ENTITY_VISUAL_CONFIG[node.entity_type] || ENTITY_VISUAL_CONFIG.person;
   const Icon = EntityIcon[node.entity_type] || HelpCircle;
 
@@ -197,6 +200,7 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
           <label className="text-xs text-space-400 mb-2 block">Custom Label</label>
           <input
             type="text"
+            disabled={restricted}
             value={labelOverride}
             onChange={(e) => {
               setLabelOverride(e.target.value);
@@ -207,7 +211,7 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
             className="w-full px-3 py-2 bg-space-700 border border-space-600 rounded-lg text-sm text-space-100 placeholder:text-space-500 focus:outline-none focus:border-accent"
           />
           <p className="mt-1 text-xs text-space-500">
-            Leave empty to use the entity's default name
+            {restricted ? 'You do not have access to what is written about this entity' : "Leave empty to use the entity's default name"}
           </p>
         </div>
 
@@ -215,6 +219,7 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel() {
         <div>
           <label className="text-xs text-space-400 mb-2 block">Investigation Notes</label>
           <textarea
+            disabled={restricted}
             value={notes}
             onChange={(e) => {
               setNotes(e.target.value);

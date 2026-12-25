@@ -1207,6 +1207,18 @@ describe('investigationsStore', () => {
       expect(state.nodes).toEqual([{ ...node, x: 500, y: 600 }]);
     });
 
+    it('keeps a restricted node once and as it is shown when its move is answered with it', async () => {
+      // the API answers a change with the node as this person may see it (2026-12-24): flat, not { node, can_access }
+      const restricted = makeNode({ label_override: null, notes: null, tags: null, display_label: 'Restricted Entity', can_access: false, display_mode: 'restricted' });
+      const other = makeNode({ record_id: 'node-2' });
+      useInvestigationsStore.setState({ currentInvestigation: makeInvestigation(), nodes: [restricted, other] });
+      vi.mocked(investigationsApi.updateNode).mockResolvedValue({ ...restricted, x: 500, y: 600 });
+
+      await useInvestigationsStore.getState().updateNode('node-1', { x: 500, y: 600 });
+
+      expect(useInvestigationsStore.getState().nodes).toEqual([{ ...restricted, x: 500, y: 600 }, other]);
+    });
+
     it('should rollback on error', async () => {
       const node = makeNode({ x: 100, y: 100 });
       useInvestigationsStore.setState({

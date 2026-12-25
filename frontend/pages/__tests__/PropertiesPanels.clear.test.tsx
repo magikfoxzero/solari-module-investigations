@@ -64,6 +64,7 @@ describe('clearing a text field in the properties panels', () => {
     act(() => {
       useInvestigationsStore.setState({
         selectedConnectionId: 'conn-1',
+        nodes: [],
         connections: [makeConnection({ relationship_label: 'works with', notes: 'Since 2019' })],
         updateConnection: m.updateConnection,
         deleteConnection: vi.fn(() => Promise.resolve()),

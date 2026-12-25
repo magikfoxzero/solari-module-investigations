@@ -12,9 +12,12 @@ use NewSolari\Investigations\InvestigationsPlugin;
 use NewSolari\Investigations\Models\Investigation;
 use NewSolari\Investigations\Models\InvestigationNode;
 use NewSolari\Investigations\Support\EntityText;
+use NewSolari\Investigations\Support\MindMapRecord;
 use NewSolari\AIService\Contracts\AIServiceInterface;
 use NewSolari\AIService\Exceptions\AIServiceException;
 use NewSolari\AIService\Exceptions\UnsupportedFileException;
+use Illuminate\Database\DetectsConcurrencyErrors;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -30,6 +33,9 @@ use Illuminate\Validation\ValidationException;
 
 class InvestigationAIController extends BaseController
 {
+    use AnswersWithMaskedCanvas;
+    use DetectsConcurrencyErrors;
+
     protected ?InvestigationsPlugin $plugin = null;
     protected ?AIServiceInterface $aiService = null;
 
@@ -110,15 +116,13 @@ class InvestigationAIController extends BaseController
             }
 
             // Get the linked entity content - only of a record the caller may read: the node is
-            // on a canvas they can edit, the record behind it may be someone else's private one
+            // on a canvas they can edit, the record behind it may be someone else's private one.
+            // Hidden and deleted answer the same: which of the two it is, is not theirs to know.
             $plugin = $this->getPlugin();
             $entity = $plugin->resolveEntity($node->entity_type, $node->entity_id);
 
-            if (!$entity) {
+            if (! $entity || ! $plugin->canUserAccessLinkedEntity($node->entity_type, $node->entity_id, $access['user'])) {
                 return $this->errorResponse('Entity not found', 404);
-            }
-            if (! $plugin->canUserAccessLinkedEntity($node->entity_type, $node->entity_id, $access['user'])) {
-                return $this->errorResponse('Permission denied: you cannot view this node\'s record', 403);
             }
 
             // Extract text content from the entity
@@ -230,7 +234,7 @@ class InvestigationAIController extends BaseController
 
             // Get all nodes with their entity content (readable records only: nodeContentFor)
             $nodes = $investigation->nodes()->get();
-            $connections = $investigation->connections()->get();
+            $connections = $this->connectionsForAI($investigation);
 
             $nodeData = [];
             foreach ($nodes as $node) {
@@ -238,15 +242,6 @@ class InvestigationAIController extends BaseController
                     'id' => $node->record_id,
                     'type' => $node->entity_type,
                     'content' => $this->nodeContentFor($node, $access['user']),
-                ];
-            }
-
-            $connectionData = [];
-            foreach ($connections as $conn) {
-                $connectionData[] = [
-                    'from' => $conn->from_node_id,
-                    'to' => $conn->to_node_id,
-                    'relationshipType' => $conn->relationship_type ?? 'related',
                 ];
             }
 
@@ -261,7 +256,7 @@ class InvestigationAIController extends BaseController
             }
 
             $aiService = $this->getAIService();
-            $result = $aiService->summarizeInvestigation($nodeData, $connectionData);
+            $result = $aiService->summarizeInvestigation($nodeData, $connections);
 
             return $this->successResponse($result);
         } catch (AIServiceException $e) {
@@ -299,7 +294,7 @@ class InvestigationAIController extends BaseController
 
             // Get all nodes with their entity content (readable records only: nodeContentFor)
             $nodes = $investigation->nodes()->get();
-            $connections = $investigation->connections()->get();
+            $connections = $this->connectionsForAI($investigation);
 
             if ($nodes->count() < 2) {
                 return $this->errorResponse('At least 2 nodes are required for correlation analysis', 422);
@@ -326,17 +321,8 @@ class InvestigationAIController extends BaseController
                 ];
             }
 
-            $connectionData = [];
-            foreach ($connections as $conn) {
-                $connectionData[] = [
-                    'from' => $conn->from_node_id,
-                    'to' => $conn->to_node_id,
-                    'relationshipType' => $conn->relationship_type ?? 'related',
-                ];
-            }
-
             $aiService = $this->getAIService();
-            $result = $aiService->analyzeCorrelations($nodeData, $connectionData);
+            $result = $aiService->analyzeCorrelations($nodeData, $connections);
 
             return $this->successResponse($result);
         } catch (AIServiceException $e) {
@@ -424,58 +410,6 @@ class InvestigationAIController extends BaseController
             return $this->errorResponse('Failed to generate mind map. Please try again.', 500);
         }
     }
-
-    /**
-     * Entity type mapping from AI node types to app entity types.
-     * Maps AI-generated types to model classes and entity_type keys.
-     */
-    protected const ENTITY_TYPE_MAP = [
-        'person' => [
-            'class' => \NewSolari\People\Models\Person::class,
-            'entity_type' => 'person',
-        ],
-        'place' => [
-            'class' => \NewSolari\Places\Models\Place::class,
-            'entity_type' => 'place',
-        ],
-        'organization' => [
-            'class' => \NewSolari\Entities\Models\Entity::class,
-            'entity_type' => 'entity',
-        ],
-        'event' => [
-            'class' => \NewSolari\Events\Models\Event::class,
-            'entity_type' => 'event',
-        ],
-        'hypothesis' => [
-            'class' => \NewSolari\Hypotheses\Models\Hypothesis::class,
-            'entity_type' => 'hypothesis',
-        ],
-        'idea' => [
-            'class' => \NewSolari\Hypotheses\Models\Hypothesis::class,
-            'entity_type' => 'hypothesis',
-        ],
-        'motive' => [
-            'class' => \NewSolari\Motives\Models\Motive::class,
-            'entity_type' => 'motive',
-        ],
-        'object' => [
-            'class' => \NewSolari\InventoryObjects\Models\InventoryObject::class,
-            'entity_type' => 'inventory_object',
-        ],
-        'inventory_object' => [
-            'class' => \NewSolari\InventoryObjects\Models\InventoryObject::class,
-            'entity_type' => 'inventory_object',
-        ],
-        // Default fallback types map to Note
-        'concept' => [
-            'class' => \NewSolari\Notes\Models\Note::class,
-            'entity_type' => 'note',
-        ],
-        'note' => [
-            'class' => \NewSolari\Notes\Models\Note::class,
-            'entity_type' => 'note',
-        ],
-    ];
 
     /**
      * Apply generated mind map results by creating entities and adding them to the canvas.
@@ -566,10 +500,14 @@ class InvestigationAIController extends BaseController
             // POSITION_LIMIT) the map is refused, nothing made: it was stored past the range every
             // route takes for a position, and those nodes' moves were then refused or skipped.
             $newTitles = [];
+            $kinds = []; // AI type (lower case) => the kind of record its nodes become
             foreach ($nodes as $node) {
                 $title = strtolower(trim(ArrayShape::string($node, 'content', DataOrigin::Input)));
                 if (! isset($existingTitleMap[$title])) {
                     $newTitles[$title] = true;
+                    $aiType = strtolower(ArrayShape::string($node, 'type', DataOrigin::Input));
+                    $kinds[$aiType] ??= MindMapRecord::kindFor($aiType, $user, $investigation->partition_id)
+                        ?? throw new HttpResponseException($this->errorResponse('You do not have permission to create the records of this mind map', 403));
                 }
             }
             $limit = InvestigationNode::POSITION_LIMIT;
@@ -588,7 +526,7 @@ class InvestigationAIController extends BaseController
             // (createEntityFromNodeData()), no other service is called. An entity that cannot be
             // created is still skipped (its insert fails on its own, the transaction goes on).
             /** @var array{list<array{id: string, entity_type: string, entity_id: string, title: string}>, list<array{id: string, title: string, reused: true}>, list<array{id: string, from: string, to: string}>, int} $applied */
-            $applied = \NewSolari\Core\Database\WriteLock::transaction(InvestigationNode::class, function () use ($nodes, $connections, $investigation, $user, $existingConnections, $existingTitleMap, $startY): array {
+            $applied = \NewSolari\Core\Database\WriteLock::transaction(InvestigationNode::class, function () use ($nodes, $connections, $investigation, $user, $existingConnections, $existingTitleMap, $startY, $kinds): array {
                 $createdNodes = [];
                 $reusedNodes = [];
                 $nodeIdMap = []; // Map from generated ID to actual node record_id
@@ -617,7 +555,7 @@ class InvestigationAIController extends BaseController
                         ];
                     } else {
                         // Create appropriate entity based on AI node type
-                        $entityResult = $this->createEntityFromNodeData($nodeData, $user, $investigation);
+                        $entityResult = $this->createEntityFromNodeData($nodeData, $user, $investigation, $kinds[strtolower($nodeData['type'])]);
                         if ($entityResult === null) {
                             continue; // Skip if entity creation failed
                         }
@@ -724,34 +662,22 @@ class InvestigationAIController extends BaseController
     }
 
     /**
-     * Create an entity from AI node data based on the node type.
+     * Create an entity from AI node data as the kind of record MindMapRecord::kindFor() gave.
      * Returns array with entity_type and entity_id, or null on failure.
      *
      * @param array{content: string, type: string, description: string, startDate: string|null, endDate: string|null, ...} $nodeData The AI-generated node data (applyMindMap() validated it)
      * @param IdentityUserContract $user The current user
      * @param Investigation $investigation The case: the record is stored in its partition and names it as its source
+     * @param array{class: class-string<BaseEntity>, entity_type: string, create_route: string} $kind
      * @return array{entity_type: string, entity_id: string}|null
      */
-    protected function createEntityFromNodeData(array $nodeData, IdentityUserContract $user, Investigation $investigation): ?array
+    protected function createEntityFromNodeData(array $nodeData, IdentityUserContract $user, Investigation $investigation, array $kind): ?array
     {
-        $aiType = strtolower($nodeData['type']);
         $content = $nodeData['content'];
         $description = $nodeData['description'];
 
-        // Map AI type to entity config, fallback to note
-        $entityConfig = self::ENTITY_TYPE_MAP[$aiType] ?? self::ENTITY_TYPE_MAP['note'];
-        $modelClass = $entityConfig['class'];
-        $entityType = $entityConfig['entity_type'];
-
-        // Check if model class exists
-        if (!class_exists($modelClass)) {
-            // Fallback to Note if entity type not available
-            $modelClass = \NewSolari\Notes\Models\Note::class;
-            $entityType = 'note';
-            if (!class_exists($modelClass)) {
-                return null;
-            }
-        }
+        $modelClass = $kind['class'];
+        $entityType = $kind['entity_type'];
 
         try {
             $entity = new $modelClass();
@@ -808,6 +734,11 @@ class InvestigationAIController extends BaseController
                 'entity_id' => $entity->record_id,
             ];
         } catch (\Exception $e) {
+            // a deadlock: MySQL has rolled the map's whole transaction back, so what follows would be
+            // stored alone, and the answer would name nodes that are gone (R19)
+            if ($this->causedByConcurrencyError($e)) {
+                throw $e;
+            }
             Log::warning('Failed to create entity from AI node', [
                 'type' => $entityType,
                 'content' => $content,
@@ -815,6 +746,21 @@ class InvestigationAIController extends BaseController
             ]);
             return null;
         }
+    }
+
+    /**
+     * The case's connections as the AI gets them: as the caller may see them (CanvasMask), so one with an
+     * end they may not read is there without its type. The type was sent, and came back in the answer.
+     *
+     * @return list<array{from: string, to: string, relationshipType: string}>
+     */
+    private function connectionsForAI(Investigation $investigation): array
+    {
+        return array_map(static fn (array $connection): array => [
+            'from' => ArrayShape::string($connection, 'from_node_id'),
+            'to' => ArrayShape::string($connection, 'to_node_id'),
+            'relationshipType' => ArrayShape::stringOrNull($connection, 'relationship_type') ?? 'related',
+        ], $this->canvasMask()->connections($investigation->connections()->get()));
     }
 
     /** The key of a connection's pair of nodes, the same in either direction. */
@@ -1001,7 +947,11 @@ class InvestigationAIController extends BaseController
                 $this->getAIService()
             );
 
-            $result = $suggestionService->mergeNodes($investigation, $keepNodeId, $deleteNodeId);
+            $result = $suggestionService->mergeNodes($investigation, $keepNodeId, $deleteNodeId,
+                // both records readable, and every connection that moves or goes: one whose far end the caller
+                // may not read would be shown, with its text, to whoever may read that and the kept record, or
+                // be thrown away unseen
+                fn (Collection $connections) => $this->refuseUnreadable($keepNode, $deleteNode, ...$connections->all()));
 
             return $this->successResponse([
                 'transferredConnections' => $result['transferredConnections'],
@@ -1063,6 +1013,7 @@ class InvestigationAIController extends BaseController
             if (!$toNode) {
                 return $this->errorResponse('Target node not found', 404);
             }
+            $this->refuseUnreadable($fromNode, $toNode); // the ids are the request's: any two nodes of the case, whatever was suggested
 
             // Check if connection already exists
             $exists = $investigation->connections()
@@ -1095,7 +1046,7 @@ class InvestigationAIController extends BaseController
             ]);
 
             return $this->successResponse([
-                'connection' => $connection->toArray(),
+                'connection' => $connection,
                 'message' => 'Connection created successfully',
             ]);
         } catch (HttpExceptionInterface|HttpResponseException|AuthenticationException|AuthorizationException|ValidationException $e) {

@@ -54,6 +54,7 @@ class InvestigationMindMapRecordsTest extends TestCase
                 'partition_id' => $this->partition->record_id, 'created_by' => 'system', 'updated_by' => 'system',
             ]));
         }
+        $this->mayCreateRecords($this->owner);
         $this->investigation = Investigation::create([
             'record_id' => 'inv-mmr-investigation', 'title' => 'Case', 'case_number' => 'CASE-MMR-001',
             'partition_id' => $this->partition->record_id, 'created_by' => $this->owner->record_id, 'is_public' => false,

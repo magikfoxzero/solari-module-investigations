@@ -67,7 +67,7 @@ class InvestigationCanvasWritesRaceASoftDeleteTest extends TestCase
         foreach (['a', 'b'] as $name) {
             InvestigationNode::create([
                 'record_id' => "inv-cwr-node-{$name}", 'investigation_id' => 'inv-cwr-case', 'entity_type' => 'event',
-                'entity_id' => "event-cwr-{$name}", 'x' => 10, 'y' => 20, 'label_override' => 'Old', 'partition_id' => $p,
+                'entity_id' => $this->ownEvent("event-cwr-{$name}", $this->owner), 'x' => 10, 'y' => 20, 'label_override' => 'Old', 'partition_id' => $p,
             ]);
         }
         InvestigationConnection::create([

@@ -2,7 +2,6 @@
 
 namespace NewSolari\Investigations\Controllers;
 
-use NewSolari\Core\Contracts\IdentityUserContract;
 use NewSolari\Core\Http\Traits\RelationshipControllerTrait;
 use NewSolari\Core\Support\ArrayShape;
 use NewSolari\Core\Support\DataOrigin;
@@ -28,6 +27,7 @@ use NewSolari\Investigations\Models\InvestigationDrawing;
 use NewSolari\Investigations\Models\InvestigationNode;
 use NewSolari\Investigations\Services\LayoutService;
 use NewSolari\Investigations\Services\TimelineService;
+use NewSolari\Investigations\Support\CanvasMask;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -44,6 +44,7 @@ use Illuminate\Validation\ValidationException;
 
 class InvestigationsController extends BaseController
 {
+    use AnswersWithMaskedCanvas;
     use RelationshipControllerTrait;
 
     /**
@@ -113,8 +114,8 @@ class InvestigationsController extends BaseController
             $investigations = $query->paginate($perPage);
 
             return $this->successResponse([
-                // with_relations: each one's nodes and connections masked as in show()
-                'investigations' => array_map(fn (Investigation $investigation) => $this->investigationForUser($investigation, $user), self::investigations($investigations->items())),
+                // with_relations: each one's nodes and connections masked as in show() (CanvasMask)
+                'investigations' => $investigations->items(),
                 'pagination' => [
                     'current_page' => $investigations->currentPage(),
                     'last_page' => $investigations->lastPage(),
@@ -214,7 +215,7 @@ class InvestigationsController extends BaseController
             $investigation = $plugin->createContainerItem($data, $user);
 
             return $this->successResponse([
-                'investigation' => $investigation->toArray(),
+                'investigation' => $investigation,
                 'message' => 'Investigation created successfully',
             ], 201);
         } catch (\Illuminate\Validation\ValidationException $e) {
@@ -247,7 +248,7 @@ class InvestigationsController extends BaseController
 
             // nodes and connections masked for this user; visible_nodes (what the SPA reads) is
             // the same list as nodes
-            $data = $this->investigationForUser($investigation, $user);
+            $data = $this->canvasMask()->investigation($investigation);
             $data['visible_nodes'] = $data['nodes'];
 
             return $this->successResponse([
@@ -306,7 +307,7 @@ class InvestigationsController extends BaseController
             }
 
             return $this->successResponse([
-                'investigation' => $fresh->toArray(),
+                'investigation' => $fresh,
                 'message' => 'Investigation updated successfully',
             ]);
         } catch (\NewSolari\Core\Entity\RecordGoneException) { // deleted before the write, refused at its lock: nothing written
@@ -448,8 +449,8 @@ class InvestigationsController extends BaseController
                 ->get();
 
             return $this->successResponse([
-                // with_relations: each one's nodes and connections masked as in show()
-                'investigations' => array_map(fn (Investigation $investigation) => $this->investigationForUser($investigation, $user), self::investigations($investigations->all())),
+                // with_relations: each one's nodes and connections masked as in show() (CanvasMask)
+                'investigations' => $investigations->all(),
                 'count' => $investigations->count(),
                 'limit' => $limit,
                 'exported_at' => now()->toIso8601String(),
@@ -580,15 +581,10 @@ class InvestigationsController extends BaseController
             // below too: a restored node is returned with its display_label (the record's title),
             // and restoring used to skip this check, so a collaborator re-adding a removed node
             // read the title of a record they cannot open (TLA+ verification/tla/authz,
-            // MCDefectNodeRestore).
-            $linkedEntity = $plugin->resolveEntity($entityType, $entityId);
-            if (!$linkedEntity) {
+            // MCDefectNodeRestore). One answer for a record they may not read, a deleted one and an id
+            // of nothing: a 403 told a guessed or remembered id's hidden record from no record.
+            if (! $plugin->canUserAccessLinkedEntity($entityType, $entityId, $user)) {
                 return $this->errorResponse('Entity not found', 404);
-            }
-
-            // Check user has access to the entity being linked
-            if (!$plugin->canUserAccessLinkedEntity($entityType, $entityId, $user)) {
-                return $this->errorResponse('You do not have access to this entity', 403);
             }
 
             // Check if entity already exists on canvas (including soft-deleted)
@@ -630,19 +626,15 @@ class InvestigationsController extends BaseController
                 // Broadcast node added event
                 NodeAdded::dispatch($existingNode, $user);
 
-                // Include display_label in response
                 $restoredNode = $existingNode->freshIfLive();
                 if ($restoredNode === null) {
                     return $this->errorResponse('Node not found', 404); // deleted (or purged) since the restore (DECISIONS-8C)
                 }
-                $nodeData = $restoredNode->toArray();
-                $nodeData['display_label'] = $restoredNode->display_label;
-
                 // restored: the restore may have brought back connections too, which this answer
                 // does not carry; the SPA refetches the graph on it (getGraph masks each connection
                 // for the viewer), as a collaborator's canvas does on node.added (D-14, 2026-12-06)
                 return $this->successResponse([
-                    'node' => $nodeData,
+                    'node' => $restoredNode,
                     'restored' => true,
                     'message' => 'Node restored successfully',
                 ], 201);
@@ -650,7 +642,7 @@ class InvestigationsController extends BaseController
 
             $data = ArrayShape::asObject($request->all(), DataOrigin::Input); // a JSON object (a list body: 422)
             $data['investigation_id'] = $investigationId;
-            $validated = self::withoutNullDefaults($plugin->validateNodeData($data));
+            $validated = self::withoutNullDefaults($plugin->validateNodeData($data), self::NODE_FIELDS_WITH_DEFAULTS);
             $validated['partition_id'] = $investigation->partition_id;
 
             $node = InvestigationNode::create($validated);
@@ -658,12 +650,8 @@ class InvestigationsController extends BaseController
             // Broadcast node added event
             NodeAdded::dispatch($node, $user);
 
-            // Include display_label in response (accessor not included in toArray by default)
-            $nodeData = $node->toArray();
-            $nodeData['display_label'] = $node->display_label;
-
             return $this->successResponse([
-                'node' => $nodeData,
+                'node' => $node,
                 'restored' => false,
                 'message' => 'Node added successfully',
             ], 201);
@@ -728,14 +716,14 @@ class InvestigationsController extends BaseController
             }
 
             // Track if only position changed for more specific event
-            $validated = self::withoutNullDefaults(self::validatedFields($validator));
-            $positionOnly = count(array_diff(array_keys($validated), ['x', 'y', 'z_index'])) === 0;
+            $validated = self::withoutNullDefaults(self::validatedFields($validator), self::NODE_FIELDS_WITH_DEFAULTS);
 
             // under the node's row lock, written into the locked row: a node deleted since the read above (on its
             // own or with its case) is refused and nothing is written (the change went into the deleted row, a
             // 200) (D8C-R, DECISIONS-8C); the event and the answer carry the row as saved
-            $node = DB::transaction(function () use ($node, $validated): InvestigationNode {
+            $node = DB::transaction(function () use ($node, &$validated): InvestigationNode {
                 $locked = $node->lockIfLive() ?? throw new HttpResponseException($this->errorResponse('Node not found', 404));
+                $validated = $this->writableOrRefuse($locked, $validated);
                 $locked->fill($validated);
                 $locked->save();
 
@@ -743,6 +731,7 @@ class InvestigationsController extends BaseController
             });
 
             // Broadcast appropriate event
+            $positionOnly = count(array_diff(array_keys($validated), ['x', 'y', 'z_index'])) === 0;
             if ($positionOnly && (isset($validated['x']) || isset($validated['y']))) {
                 NodeMoved::dispatch($node, $user);
             } else {
@@ -750,7 +739,7 @@ class InvestigationsController extends BaseController
             }
 
             return $this->successResponse([
-                'node' => $node->toArray(),
+                'node' => $node,
                 'message' => 'Node updated successfully',
             ]);
         } catch (HttpExceptionInterface|HttpResponseException|AuthenticationException|AuthorizationException|ValidationException|MalformedDataException $e) {
@@ -786,22 +775,22 @@ class InvestigationsController extends BaseController
                 return $this->errorResponse('Node not found', 404);
             }
 
-            // Get IDs of connections that will be deleted (for broadcasting)
-            $affectedConnectionIds = InvestigationConnection::where('investigation_id', $investigationId)
-                ->where(function ($query) use ($nodeId) {
-                    $query->where('from_node_id', $nodeId)
-                          ->orWhere('to_node_id', $nodeId);
-                })
-                ->get()
-                ->map(fn (InvestigationConnection $connection): string => $connection->record_id)
-                ->all();
-
             // Soft delete node with audit trail. Its connections go with it, through their model inside
             // the node's deletion (InvestigationNode::$cascadeOnDelete; deleted_by passed on), so the
             // node's restore brings them back: a raw update after the delete soft-deleted them
             // unrecorded, and a restored node came back without them (W4-10; INVEST-2, 2026-12-06)
-            $node->deleted_by = $user->getRecordId();
-            $node->delete();
+            // Its connections are locked first, as mergeNodes() has it: the text the user is asked for is
+            // the text that goes. Their ids are for the broadcasts.
+            $affectedConnectionIds = \NewSolari\Core\Database\WriteLock::transaction(InvestigationNode::class, function () use ($investigation, $node, $nodeId, $user): array {
+                $connections = InvestigationConnection::where('investigation_id', $investigation->record_id)
+                    ->where(fn ($query) => $query->where('from_node_id', $nodeId)->orWhere('to_node_id', $nodeId))
+                    ->lockForUpdate()->get();
+                $this->refuseUnremovable($investigation, $node, ...$connections->all());
+                $node->deleted_by = $user->getRecordId();
+                $node->delete();
+
+                return array_values($connections->map(fn (InvestigationConnection $connection): string => $connection->record_id)->all());
+            });
 
             // Broadcast node removed event
             NodeRemoved::dispatch($nodeId, $investigationId, $user);
@@ -868,10 +857,9 @@ class InvestigationsController extends BaseController
 
             $linkableTypes = $plugin->getLinkableEntityTypes();
             $created = [];
-            $createdNodes = [];
             $skipped = [];
 
-            \NewSolari\Core\Database\WriteLock::transaction(InvestigationNode::class, function () use ($entities, $investigation, $user, $plugin, $linkableTypes, &$created, &$createdNodes, &$skipped) {
+            \NewSolari\Core\Database\WriteLock::transaction(InvestigationNode::class, function () use ($entities, $investigation, $user, $plugin, $linkableTypes, &$created, &$skipped) {
                 foreach ($entities as $index => $entity) {
                     // Validate required fields
                     if (! is_array($entity) || !isset($entity['entity_type'], $entity['entity_id'])) {
@@ -894,22 +882,16 @@ class InvestigationsController extends BaseController
                         continue;
                     }
 
-                    // Check if already on canvas
-                    if ($investigation->hasEntity($entityType, $entityId)) {
-                        $skipped[] = ['index' => $index, 'reason' => 'Entity already on canvas'];
-                        continue;
-                    }
-
-                    // Verify entity exists
-                    $linkedEntity = $plugin->resolveEntity($entityType, $entityId);
-                    if (!$linkedEntity) {
+                    // A record the user may read, before anything is said about it: one reason for a
+                    // hidden, a deleted and an unknown one, as in storeNode()
+                    if (! $plugin->canUserAccessLinkedEntity($entityType, $entityId, $user)) {
                         $skipped[] = ['index' => $index, 'reason' => 'Entity not found'];
                         continue;
                     }
 
-                    // Check user access to linked entity
-                    if (!$plugin->canUserAccessLinkedEntity($entityType, $entityId, $user)) {
-                        $skipped[] = ['index' => $index, 'reason' => 'Access denied to entity'];
+                    // Check if already on canvas
+                    if ($investigation->hasEntity($entityType, $entityId)) {
+                        $skipped[] = ['index' => $index, 'reason' => 'Entity already on canvas'];
                         continue;
                     }
 
@@ -930,13 +912,12 @@ class InvestigationsController extends BaseController
                         'partition_id' => $investigation->partition_id,
                     ]);
 
-                    $created[] = $node->toArray();
-                    $createdNodes[] = $node;
+                    $created[] = $node;
                 }
             });
 
             // Broadcast node added events for all created nodes
-            foreach ($createdNodes as $node) {
+            foreach ($created as $node) {
                 NodeAdded::dispatch($node, $user);
             }
 
@@ -1132,16 +1113,16 @@ class InvestigationsController extends BaseController
                 return $this->errorResponse('Cannot connect a node to itself', 400);
             }
 
-            $validated = $plugin->validateConnectionData($data);
-            $validated['partition_id'] = $investigation->partition_id;
-
-            $connection = InvestigationConnection::create($validated);
+            $connection = new InvestigationConnection(self::withoutNullDefaults($plugin->validateConnectionData($data), self::CONNECTION_FIELDS_WITH_DEFAULTS));
+            $this->writableOrRefuse($connection, $connection->only(CanvasMask::CONNECTION_TEXT));
+            $connection->partition_id = $investigation->partition_id;
+            $connection->save();
 
             // Broadcast connection added event
             ConnectionAdded::dispatch($connection, $user);
 
             return $this->successResponse([
-                'connection' => $connection->toArray(),
+                'connection' => $connection,
                 'message' => 'Connection created successfully',
             ], 201);
         } catch (\Illuminate\Validation\ValidationException $e) {
@@ -1210,10 +1191,10 @@ class InvestigationsController extends BaseController
             // under the connection's row lock, written into the locked row: a connection deleted since the read
             // above (on its own, with a node or with its case) is refused and nothing is written (the change went
             // into the deleted row, a 200) (D8C-R, DECISIONS-8C); the event and the answer carry the row as saved
-            $validated = self::validatedFields($validator);
+            $validated = self::withoutNullDefaults(self::validatedFields($validator), self::CONNECTION_FIELDS_WITH_DEFAULTS);
             $connection = DB::transaction(function () use ($connection, $validated): InvestigationConnection {
                 $locked = $connection->lockIfLive() ?? throw new HttpResponseException($this->errorResponse('Connection not found', 404));
-                $locked->fill($validated);
+                $locked->fill($this->writableOrRefuse($locked, $validated));
                 $locked->save();
 
                 return $locked;
@@ -1223,7 +1204,7 @@ class InvestigationsController extends BaseController
             ConnectionUpdated::dispatch($connection, $user);
 
             return $this->successResponse([
-                'connection' => $connection->toArray(),
+                'connection' => $connection,
                 'message' => 'Connection updated successfully',
             ]);
         } catch (HttpExceptionInterface|HttpResponseException|AuthenticationException|AuthorizationException|ValidationException|MalformedDataException $e) {
@@ -1259,9 +1240,14 @@ class InvestigationsController extends BaseController
                 return $this->errorResponse('Connection not found', 404);
             }
 
-            // Soft delete with audit trail
-            $connection->deleted_by = $user->getRecordId();
-            $connection->delete();
+            // Soft delete with audit trail, under the connection's row lock: the text the user is asked for is
+            // the text that goes
+            DB::transaction(function () use ($investigation, $connection, $user): void {
+                $locked = $connection->lockIfLive() ?? throw new HttpResponseException($this->errorResponse('Connection not found', 404));
+                $this->refuseUnremovable($investigation, $locked);
+                $locked->deleted_by = $user->getRecordId();
+                $locked->delete();
+            });
 
             // Broadcast connection removed event
             ConnectionRemoved::dispatch($connectionId, $investigationId, $user);
@@ -1308,17 +1294,13 @@ class InvestigationsController extends BaseController
                 return $this->errorResponse('Invalid entity type', 400);
             }
 
-            // The named record is the one whose relationships are looked up, so, as for a
-            // relationship listing (RelationshipControllerTrait::listRelationships), the caller
-            // must be able to read it: not found (or in another partition) 404, unreadable 403.
+            // The named record is the one whose relationships are looked up, so the caller must be
+            // able to read it: one 404 for a hidden, a deleted and an unknown one, as in storeNode().
             // This answered with the relationship rows of any id the caller named (2026-11-29).
             // The canvas end of each row is named by type and id only, which the listing keeps
             // for an end it redacts.
-            if (! $plugin->resolveEntity($entityType, (string) $entityId)) {
+            if (! $plugin->canUserAccessLinkedEntity($entityType, $entityId, $user)) {
                 return $this->errorResponse('Entity not found', 404);
-            }
-            if (! $plugin->canUserAccessLinkedEntity($entityType, (string) $entityId, $user)) {
-                return $this->relationshipEntityUnreadableResponse();
             }
 
             // Get existing entities on the canvas
@@ -1428,8 +1410,10 @@ class InvestigationsController extends BaseController
                 return $this->errorResponse('Permission denied', 403);
             }
 
-            // nodes and connections masked for this user (maskedCanvas())
-            [$visibleNodes, $connections] = $this->maskedCanvas($investigation, $user, withProperties: true);
+            // nodes and connections masked for this user
+            $mask = $this->canvasMask();
+            $visibleNodes = $mask->nodes($investigation->nodes);
+            $connections = $mask->connections($investigation->connections, withProperties: true);
             $visibleNodeIds = array_column($visibleNodes, 'record_id');
 
             // Filter connections to only include those between visible nodes
@@ -1645,7 +1629,7 @@ class InvestigationsController extends BaseController
                 return $this->errorResponse('Validation failed', 422, ['errors' => $validator->errors()]);
             }
 
-            $data = self::validatedFields($validator);
+            $data = self::withoutNullDefaults(self::validatedFields($validator), self::DRAWING_FIELDS_WITH_DEFAULTS);
             $data['investigation_id'] = $investigationId;
             $data['partition_id'] = $investigation->partition_id;
 
@@ -1720,7 +1704,7 @@ class InvestigationsController extends BaseController
             // under the drawing's row lock, written into the locked row: a drawing deleted since the read above (on
             // its own or with its case) is refused and nothing is written (the change went into the deleted row, a
             // 200) (D8C-R, DECISIONS-8C); the event and the answer carry the row as saved
-            $validated = self::validatedFields($validator);
+            $validated = self::withoutNullDefaults(self::validatedFields($validator), self::DRAWING_FIELDS_WITH_DEFAULTS);
             $drawing = DB::transaction(function () use ($drawing, $validated): InvestigationDrawing {
                 $locked = $drawing->lockIfLive() ?? throw new HttpResponseException($this->errorResponse('Drawing not found', 404));
                 $locked->fill($validated);
@@ -1976,75 +1960,6 @@ class InvestigationsController extends BaseController
     }
 
     /**
-     * What was written on a connection about the relationship, left out when an end is a node the
-     * viewer may not read (maskedCanvas()).
-     */
-    private const RESTRICTED_CONNECTION_FIELDS = ['relationship_type', 'relationship_label', 'sentiment', 'weight', 'notes'];
-
-    /**
-     * The canvas as this user may see it: [nodes, connections], as arrays.
-     *
-     * Nodes are getVisibleNodesForUser()'s: a node whose record the user may not read keeps its
-     * place, size, type and id ("Restricted Entity"), not its notes or tags — and here not its
-     * label_override either, which getVisibleNodesForUser() leaves although the display_label it
-     * masks IS the label_override when one is set. A connection with such a node at either end
-     * keeps what draws it (ends, sides, style, path, colour, thickness, arrows) but not what was
-     * written about the relationship (RESTRICTED_CONNECTION_FIELDS): no more than the masked node
-     * says. show() returned the raw nodes and connections next to the masked visible_nodes, so a
-     * restricted node's notes, tags and label_override were in every response (2026-11-29);
-     * index/export with_relations and graph returned them unmasked too.
-     *
-     * @return array{0: array<int, array<string, mixed>>, 1: array<int, array<string, mixed>>}
-     */
-    private function maskedCanvas(Investigation $investigation, IdentityUserContract $user, bool $withProperties = false): array
-    {
-        $nodes = $this->getPlugin()->getVisibleNodesForUser($investigation->nodes, $user);
-        $restricted = [];
-        foreach ($nodes as $i => $node) {
-            if (empty($node['can_access'])) {
-                $nodes[$i]['label_override'] = null;
-                $restricted[ArrayShape::string($node, 'record_id')] = true; // our stored node's id
-            }
-        }
-
-        $connections = $investigation->connections->map(function (InvestigationConnection $connection) use ($restricted, $withProperties) {
-            if (isset($restricted[(string) $connection->from_node_id]) || isset($restricted[(string) $connection->to_node_id])) {
-                // a copy, never saved
-                $connection = (clone $connection)->forceFill(array_fill_keys(self::RESTRICTED_CONNECTION_FIELDS, null));
-            }
-            $data = $connection->toArray();
-            if ($withProperties) {
-                $data['visual_properties'] = $connection->visual_properties;
-                $data['relationship_properties'] = $connection->relationship_properties;
-            }
-
-            return $data;
-        })->values()->all();
-
-        return [$nodes, $connections];
-    }
-
-    /**
-     * The results of getInvestigationsQuery() as Investigations. Core's getContainerQuery()
-     * builds the query from getContainerModel(), a plain string, so its rows are typed as Model.
-     *
-     * @param  iterable<mixed>  $rows
-     * @return list<Investigation>
-     */
-    private static function investigations(iterable $rows): array
-    {
-        $investigations = [];
-        foreach ($rows as $row) {
-            if (! $row instanceof Investigation) {
-                throw new \LogicException('getInvestigationsQuery() returned a '.get_debug_type($row));
-            }
-            $investigations[] = $row;
-        }
-
-        return $investigations;
-    }
-
-    /**
      * The list filters the request sends, for getInvestigationsQuery(): core's getContainerQuery()
      * applies each as a where(), and `search` through applySearchFilter(string). Text only, and an
      * empty one is no filter: ?search[]=x, or ?search= (null after ConvertEmptyStringsToNull),
@@ -2081,46 +1996,33 @@ class InvestigationsController extends BaseController
     /** A node's columns that are NOT NULL with a default (investigation_nodes), which the node rules take as null. */
     private const NODE_FIELDS_WITH_DEFAULTS = ['x', 'y', 'width', 'height', 'z_index', 'is_pinned', 'is_collapsed'];
 
+    /** A connection's (investigation_connections). Its style is one; a node's style may be cleared. */
+    private const CONNECTION_FIELDS_WITH_DEFAULTS = [
+        'from_side', 'to_side', 'style', 'path_type', 'color', 'thickness', 'arrow_type', 'sentiment', 'weight',
+    ];
+
+    /** A drawing's (investigation_drawings); a change of one may send its points as null too. */
+    private const DRAWING_FIELDS_WITH_DEFAULTS = ['points', 'color', 'size', 'z_index'];
+
     /**
-     * $validated without a null for a NODE_FIELDS_WITH_DEFAULTS field: such a null is "not sent", as
-     * the restore in storeNode() reads it (filled()): a new node gets the column's default, a changed
-     * one keeps its value. The INSERT or UPDATE of the null was a 500 (2026-12-12, INVS-26).
+     * $validated without a null for one of $fields (the lists above): such a null is "not sent", as
+     * the restore in storeNode() reads it (filled()): a new row gets the column's default, a changed
+     * one keeps its value. The INSERT or UPDATE of the null was a 500 (2026-12-12, INVS-26; a
+     * connection's 2026-12-25).
      *
      * @param  array<string, mixed>  $validated
+     * @param  list<string>  $fields
      * @return array<string, mixed>
      */
-    private static function withoutNullDefaults(array $validated): array
+    private static function withoutNullDefaults(array $validated, array $fields): array
     {
-        foreach (self::NODE_FIELDS_WITH_DEFAULTS as $field) {
+        foreach ($fields as $field) {
             if (array_key_exists($field, $validated) && $validated[$field] === null) {
                 unset($validated[$field]);
             }
         }
 
         return $validated;
-    }
-
-    /**
-     * The investigation as an array, with its nodes and connections (when loaded) masked for
-     * this user: maskedCanvas().
-     *
-     * @return array<string, mixed>
-     */
-    private function investigationForUser(Investigation $investigation, IdentityUserContract $user): array
-    {
-        $data = $investigation->toArray();
-        if ($investigation->relationLoaded('nodes') || $investigation->relationLoaded('connections')) {
-            if (! $investigation->relationLoaded('nodes')) {
-                $investigation->load('nodes'); // the connections' ends must be checked
-            }
-            [$nodes, $connections] = $this->maskedCanvas($investigation, $user);
-            $data['nodes'] = $nodes;
-            if ($investigation->relationLoaded('connections')) {
-                $data['connections'] = $connections;
-            }
-        }
-
-        return $data;
     }
 
     /**

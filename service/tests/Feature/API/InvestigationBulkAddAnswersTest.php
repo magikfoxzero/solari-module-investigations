@@ -88,7 +88,7 @@ class InvestigationBulkAddAnswersTest extends TestCase
             ['index' => 2, 'reason' => 'Invalid entity type'],
             ['index' => 3, 'reason' => 'Entity already on canvas'],
             ['index' => 4, 'reason' => 'Entity not found'],
-            ['index' => 5, 'reason' => 'Access denied to entity'],
+            ['index' => 5, 'reason' => 'Entity not found'], // somebody's private record: as one that is not there
             ['index' => 6, 'reason' => 'entity_type and entity_id must be strings'],
         ], $response->json('result.skipped'));
         $this->assertSame([3, 6, 'Bulk add completed'], [$response->json('result.created_count'), $response->json('result.skipped_count'), $response->json('result.message')]);

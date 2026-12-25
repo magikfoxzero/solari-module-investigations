@@ -8,7 +8,6 @@ use Illuminate\Support\Str;
 use NewSolari\Identity\Models\IdentityPartition;
 use NewSolari\Identity\Models\IdentityUser;
 use NewSolari\Identity\Models\Permission;
-use NewSolari\Investigations\Controllers\InvestigationsController;
 use NewSolari\Investigations\Models\Investigation;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
@@ -118,26 +117,5 @@ class InvestigationListFiltersTest extends TestCase
 
         $this->assertSame(['inv-filter-literal', 'inv-filter-cat', 'inv-filter-harbor'], $order($as->getJson('/api/investigations')));
         $this->assertSame(['inv-filter-literal', 'inv-filter-cat', 'inv-filter-harbor'], $order($as->getJson('/api/investigations/search?q=CASE-')));
-    }
-
-    /**
-     * The list's rows are Investigations, in the query's order; anything else is a programming
-     * error named by its type, not a row (InvestigationsController::investigations(); MUT8-INV,
-     * 2026-12-08: no test reached the refusal).
-     */
-    #[Test]
-    public function test_the_lists_rows_are_investigations_and_anything_else_is_refused_by_its_type(): void
-    {
-        $rows = new \ReflectionMethod(InvestigationsController::class, 'investigations');
-        $cases = Investigation::orderBy('record_id')->get()->all();
-        $this->assertCount(3, $cases);
-        $this->assertSame($cases, $rows->invoke(null, $cases));
-
-        try {
-            $rows->invoke(null, [$cases[0], new \stdClass]);
-            $this->fail('a row that is not an Investigation was taken');
-        } catch (\LogicException $e) {
-            $this->assertSame('getInvestigationsQuery() returned a stdClass', $e->getMessage());
-        }
     }
 }

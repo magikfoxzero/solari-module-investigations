@@ -11,9 +11,11 @@ use NewSolari\Investigations\InvestigationsPlugin;
 use NewSolari\Investigations\Models\Investigation;
 use NewSolari\Investigations\Models\InvestigationConnection;
 use NewSolari\Investigations\Models\InvestigationNode;
+use NewSolari\Investigations\Support\CanvasMask;
 use NewSolari\Investigations\Support\EntityText;
 use NewSolari\Investigations\Support\StoredNumber;
 use NewSolari\AIService\Contracts\AIServiceInterface;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -58,7 +60,9 @@ class SuggestionAnalysisService
         // Build connection counts cache for all nodes
         $this->buildConnectionCountsCache($investigation);
 
-        $visibleNodes = $this->plugin->getVisibleNodesForUser($investigation->nodes, $user);
+        // the canvas as this user may see it: what an answer names and what the AI is sent
+        $mask = new CanvasMask($this->plugin, $user);
+        $visibleNodes = $mask->nodes($investigation->nodes);
         $existingConnections = $this->getExistingConnectionPairs($investigation);
 
         // Duplicates and connections are collected apart (the duplicate checks look at the one,
@@ -97,11 +101,11 @@ class SuggestionAnalysisService
 
         // Find AI-suggested connections
         if (count($visibleNodes) >= 2) {
-            $canvasConnections = array_values($investigation->connections->map(fn (InvestigationConnection $conn): array => [
-                'from' => $conn->from_node_id,
-                'to' => $conn->to_node_id,
-                'type' => $conn->relationship_type ?? 'related',
-            ])->all());
+            $canvasConnections = array_map(static fn (array $conn): array => [
+                'from' => ArrayShape::string($conn, 'from_node_id'),
+                'to' => ArrayShape::string($conn, 'to_node_id'),
+                'type' => ArrayShape::stringOrNull($conn, 'relationship_type') ?? 'related',
+            ], $mask->connections($investigation->connections));
             $aiConnections = $this->findAISuggestedConnections($visibleNodes, $existingConnections, $canvasConnections);
             foreach ($aiConnections as $conn) {
                 // Skip if connection already suggested
@@ -419,9 +423,15 @@ class SuggestionAnalysisService
     /**
      * Merge two nodes: delete the duplicate and transfer its connections to the kept node.
      *
+     * $check throws to refuse the merge. It gets the connections of the deleted node, all of which move or
+     * are dropped, once they are locked: what is written on them stays as it is until the merge is stored,
+     * so a right it finds covers every text that moves or goes (one asked before could be withdrawn, and the
+     * text written after that, by the time they move).
+     *
+     * @param (\Closure(Collection<int, InvestigationConnection>): void)|null $check
      * @return array{transferredConnections: int}
      */
-    public function mergeNodes(Investigation $investigation, string $keepNodeId, string $deleteNodeId): array
+    public function mergeNodes(Investigation $investigation, string $keepNodeId, string $deleteNodeId, ?\Closure $check = null): array
     {
         // a node merged into itself: every connection of it found itself as the existing one and
         // was deleted, then the node (acceptDuplicateSuggestion() refuses it first, a 422)
@@ -431,7 +441,18 @@ class SuggestionAnalysisService
 
         $transferredCount = 0;
 
-        \NewSolari\Core\Database\WriteLock::transaction(InvestigationNode::class, function () use ($investigation, $keepNodeId, $deleteNodeId, &$transferredCount) {
+        \NewSolari\Core\Database\WriteLock::transaction(InvestigationNode::class, function () use ($investigation, $keepNodeId, $deleteNodeId, $check, &$transferredCount) {
+            // Get connections involving the node to delete: first, and locked (MySQL's snapshot is taken after it)
+            $connections = InvestigationConnection::where('investigation_id', $investigation->record_id)
+                ->where(function ($q) use ($deleteNodeId) {
+                    $q->where('from_node_id', $deleteNodeId)
+                        ->orWhere('to_node_id', $deleteNodeId);
+                })
+                ->lockForUpdate()->get();
+            if ($check !== null) {
+                $check($connections);
+            }
+
             // Get the node to delete
             $deleteNode = InvestigationNode::where('record_id', $deleteNodeId)
                 ->where('investigation_id', $investigation->record_id)
@@ -440,14 +461,6 @@ class SuggestionAnalysisService
             if (!$deleteNode) {
                 throw new \Exception('Node to delete not found');
             }
-
-            // Get connections involving the node to delete
-            $connections = InvestigationConnection::where('investigation_id', $investigation->record_id)
-                ->where(function ($q) use ($deleteNodeId) {
-                    $q->where('from_node_id', $deleteNodeId)
-                        ->orWhere('to_node_id', $deleteNodeId);
-                })
-                ->get();
 
             // Transfer connections to the kept node
             foreach ($connections as $conn) {

@@ -44,6 +44,7 @@ export const ConnectionPropertiesPanel = memo(function ConnectionPropertiesPanel
   const {
     selectedConnectionId,
     connections,
+    nodes,
     updateConnection,
     deleteConnection,
     clearSelection,
@@ -121,6 +122,9 @@ export const ConnectionPropertiesPanel = memo(function ConnectionPropertiesPanel
   const handleClose = () => {
     clearSelection();
   };
+
+  // its text is only for those who may read both its ends (the API sends null, and a change is a 403)
+  const restricted = nodes.some((n) => n.can_access === false && [connection.from_node_id, connection.to_node_id].includes(n.record_id));
 
   // Get current values from connection
   const style = connection.style || 'solid';
@@ -259,10 +263,12 @@ export const ConnectionPropertiesPanel = memo(function ConnectionPropertiesPanel
         <div className="h-px bg-space-600" />
 
         {/* Relationship Label */}
+        {restricted && <p className="text-xs text-space-500">You do not have access to what is written about this connection</p>}
         <div>
           <label className="text-xs text-space-400 mb-2 block">Relationship Label</label>
           <input
             type="text"
+            disabled={restricted}
             value={label}
             onChange={(e) => {
               setLabel(e.target.value);
@@ -281,6 +287,7 @@ export const ConnectionPropertiesPanel = memo(function ConnectionPropertiesPanel
             {SENTIMENT_OPTIONS.map(({ value, label: lbl, color: c }) => (
               <button
                 key={value}
+                disabled={restricted}
                 onClick={() => void saveUpdate({ sentiment: value })}
                 className={`flex-1 p-2 rounded-lg border transition-all text-xs ${
                   sentiment === value
@@ -307,6 +314,7 @@ export const ConnectionPropertiesPanel = memo(function ConnectionPropertiesPanel
             type="range"
             min="1"
             max="10"
+            disabled={restricted}
             value={weight}
             onChange={(e) => void saveUpdate({ weight: Number(e.target.value) })}
             className="w-full accent-accent"
@@ -317,6 +325,7 @@ export const ConnectionPropertiesPanel = memo(function ConnectionPropertiesPanel
         <div>
           <label className="text-xs text-space-400 mb-2 block">Notes</label>
           <textarea
+            disabled={restricted}
             value={notes}
             onChange={(e) => {
               setNotes(e.target.value);

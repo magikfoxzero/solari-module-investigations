@@ -235,13 +235,11 @@ class InvestigationCanvasMaskingTest extends TestCase
         $link($this->secret->record_id, $this->public->record_id, 'secret_meeting'); // the restricted node's record
         $url = fn (string $eventId) => "/api/investigations/{$this->investigation->record_id}/relationships/existing?entity_type=event&entity_id={$eventId}";
 
+        // answered as a record that does not exist
+        $unknown = $this->as($this->collaborator)->getJson($url((string) Str::uuid()))->assertStatus(404)->getContent();
         foreach ([$private->record_id, $this->secret->record_id] as $unreadable) {
-            $response = $this->as($this->collaborator)->getJson($url($unreadable));
-            $response->assertStatus(403);
-            $this->assertStringNotContainsString('plan_targets', $response->getContent());
-            $this->assertStringNotContainsString('secret_meeting', $response->getContent());
+            $this->assertSame($unknown, $this->as($this->collaborator)->getJson($url($unreadable))->assertStatus(404)->getContent());
         }
-        $this->as($this->collaborator)->getJson($url((string) Str::uuid()))->assertStatus(404);
 
         // the owner may read hers
         $own = $this->as($this->owner)->getJson($url($private->record_id));
